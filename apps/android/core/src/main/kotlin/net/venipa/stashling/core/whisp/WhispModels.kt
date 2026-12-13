@@ -32,6 +32,8 @@ data class WhispItemInfo(
 data class WhispByRef(
     val sceneId: Int,
     val title: String,
+    /** western | jav | hentai; null from a server before it was sent */
+    val content: String? = null,
     val item: WhispItemInfo? = null,
 )
 

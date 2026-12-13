@@ -28,4 +28,11 @@ class DownloadSectionsTest {
         assertEquals(listOf(7), s.imported.map { it.itemId })
         assertEquals(1 - 50.0 / 400.0, s.progress)
     }
+
+    @Test
+    fun importedIsOneRowPerScene() {
+        // Whisp logs an import per file: two at the same millisecond crashed the list on a duplicate key
+        val s = downloadSections(emptyList(), listOf(h(5, 539, HistoryKind.Imported), h(5, 539, HistoryKind.Imported), h(4, 540, HistoryKind.Imported)))
+        assertEquals(listOf(539, 540), s.imported.map { it.itemId })
+    }
 }

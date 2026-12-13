@@ -56,7 +56,8 @@ fun downloadSections(
         queued = rest.filter { it.state == DownloadState.Queued },
         failed = failed,
         failedHistory = failedHistory.distinctBy { it.itemId },
-        imported = history.filter { it.kind == HistoryKind.Imported },
+        // one row per scene: Whisp logs an import per file, two parts can share the same millisecond (the list key)
+        imported = history.filter { it.kind == HistoryKind.Imported }.distinctBy { it.itemId },
     )
 }
 

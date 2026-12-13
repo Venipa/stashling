@@ -86,7 +86,7 @@ class WhispRepositoryTest {
 
     private fun downloads(vararg rows: String) = """{"rows":[${rows.joinToString(",")}],"redownloadFailed":true}"""
 
-    private fun byRef(item: String? = null) = """{"sceneId":4,"title":"Scene A","item":${item ?: "null"}}"""
+    private fun byRef(item: String? = null, content: String? = null) = """{"sceneId":4,"title":"Scene A",${content?.let { "\"content\":\"$it\"," }.orEmpty()}"item":${item ?: "null"}}"""
 
     private val item = """{"id":12,"libraryId":2,"libraryName":"Western","folder":"A","monitored":true,"qualityProfileId":1,"activeDownload":false}"""
     private val file = """[{"id":1,"relativePath":"a.mkv","part":null,"size":2000,"qualityName":"WEBRip-1080p","releaseGroup":null,"importedAt":"2026-12-13T11:00:00Z","probe":null,"marks":[],"release":null,"anidb":null}]"""
@@ -227,11 +227,11 @@ class WhispRepositoryTest {
 
     @Test
     fun addWithoutSearchOrOverridesIsOneWrite() = runTest {
-        // a preset with only a library: byRef + items/add, no search, no update, no libraries read
+        // a preset with only a library: byRef + the libraries + items/add, no search, no update
         val calls = mutableListOf<Call>()
         val state = add(Settings(presets = listOf(preset)), AddMode.REQUEST, calls)
-        assertEquals(listOf("scenes/byRef", "items/add"), calls.map { it.path })
-        assertEquals("""{"sceneId":4,"libraryId":2,"monitored":true,"search":false}""", calls[1].body.toString())
+        assertEquals(listOf("scenes/byRef", "libraries/list", "items/add"), calls.map { it.path })
+        assertEquals("""{"sceneId":4,"libraryId":2,"monitored":true,"search":false}""", calls[2].body.toString())
         assertEquals(12, assertIs<PanelState.Missing>(state).scene.id)
     }
 
@@ -239,9 +239,9 @@ class WhispRepositoryTest {
     fun addAndSearchGivesTheJobId() = runTest {
         val calls = mutableListOf<Call>()
         val state = add(Settings(presets = listOf(preset.copy(monitor = "none"))), AddMode.QUEUE, calls)
-        assertEquals(listOf("scenes/byRef", "items/add", "items/search"), calls.map { it.path })
-        assertEquals("false", calls[1].body["monitored"].toString())
-        assertEquals("""{"itemIds":[12]}""", calls[2].body.toString())
+        assertEquals(listOf("scenes/byRef", "libraries/list", "items/add", "items/search"), calls.map { it.path })
+        assertEquals("false", calls[2].body["monitored"].toString())
+        assertEquals("""{"itemIds":[12]}""", calls[3].body.toString())
         assertEquals(77, assertIs<PanelState.Searching>(state).commandId)
     }
 
@@ -250,12 +250,12 @@ class WhispRepositoryTest {
         // profile 5 differs from the library's 1, tags set: items/update, then the search
         val calls = mutableListOf<Call>()
         add(Settings(presets = listOf(preset.copy(qualityProfileId = 5, whisparrTagIds = listOf(3)))), AddMode.QUEUE, calls)
-        assertEquals(listOf("scenes/byRef", "items/add", "libraries/list", "items/update", "items/search"), calls.map { it.path })
+        assertEquals(listOf("scenes/byRef", "libraries/list", "items/add", "items/update", "items/search"), calls.map { it.path })
         assertEquals("""{"itemId":12,"qualityProfileId":5,"tagIds":[3]}""", calls[3].body.toString())
         // the library's own profile and no tags: nothing to update
         val same = mutableListOf<Call>()
         add(Settings(presets = listOf(preset.copy(qualityProfileId = 1))), AddMode.REQUEST, same)
-        assertEquals(listOf("scenes/byRef", "items/add", "libraries/list"), same.map { it.path })
+        assertEquals(listOf("scenes/byRef", "libraries/list", "items/add"), same.map { it.path })
         // tags alone: update without a profile
         val tags = mutableListOf<Call>()
         add(Settings(presets = listOf(preset.copy(whisparrTagIds = listOf(3, 4)))), AddMode.REQUEST, tags)
@@ -275,17 +275,42 @@ class WhispRepositoryTest {
     }
 
     @Test
-    fun listsKeepWesternLibrariesOnly() = runTest {
-        val all = """[{"id":2,"name":"Western","path":"/w","content":"western","qualityProfileId":1},{"id":3,"name":"JAV","path":"/j","content":"jav","qualityProfileId":1},{"id":4,"name":"Anime","path":"/a","content":"hentai","qualityProfileId":1}]"""
+    fun listsOfferEveryLibraryWesternFirst() = runTest {
+        val all = """[{"id":3,"name":"JAV","path":"/j","content":"jav","qualityProfileId":1},{"id":2,"name":"Western","path":"/w","content":"western","qualityProfileId":1},{"id":4,"name":"Anime","path":"/a","content":"hentai","qualityProfileId":1}]"""
         val lists = repo(mapOf("libraries/list" to all, "profiles/list" to """[{"id":1,"name":"Any","cutoffName":"x","upgradeAllowed":true,"libraries":0,"items":0}]""", "userTags/list" to """[{"id":2,"name":"b"},{"id":1,"name":"A"}]""")).lists()
-        assertEquals(listOf("Western"), lists.roots!!.map { it.name })
-        assertEquals(2, lists.roots.single().id)
+        assertEquals(listOf("Western", "JAV", "Anime"), lists.roots!!.map { it.name })
+        assertEquals(listOf(2, 3, 4), lists.roots.map { it.id })
         assertEquals(listOf("Any"), lists.profiles!!.map { it.name })
         assertEquals(listOf("A", "b"), lists.tags!!.map { it.label })
         // a failing list is null, the others still load
         val partial = repo(mapOf("libraries/list" to all, "profiles/list" to "{}", "userTags/list" to "[]"), status = mapOf("profiles/list" to HttpStatusCode.InternalServerError)).lists()
         assertNull(partial.profiles)
-        assertEquals(1, partial.roots!!.size)
+        assertEquals(3, partial.roots!!.size)
+    }
+
+    @Test
+    fun addGoesToALibraryOfTheScenesContent() = runTest {
+        val libs3 = """[{"id":2,"name":"Western","path":"/w","content":"western","qualityProfileId":1},{"id":3,"name":"JAV","path":"/j","content":"jav","qualityProfileId":6}]"""
+        val s = Settings(presets = listOf(preset.copy(qualityProfileId = 5)))
+        fun routes(content: String) = addRoutes(mapOf("scenes/byRef" to byRef(content = content), "libraries/list" to libs3))
+        // a JAV scene skips the preset's western library, and its profile override (a JAV library keeps its own)
+        val jav = mutableListOf<Call>()
+        val added = assertIs<PanelState.Missing>(repo(routes("jav"), s, jav).add("uuid-1", AddMode.REQUEST, presetOverride = "p"))
+        assertEquals(listOf("scenes/byRef", "libraries/list", "items/add"), jav.map { it.path })
+        assertEquals("3", jav[2].body["libraryId"].toString())
+        assertEquals(6, added.scene.qualityProfileId)
+        // a western scene keeps the preset's library and override
+        val west = mutableListOf<Call>()
+        repo(routes("western"), s, west).add("uuid-1", AddMode.REQUEST, presetOverride = "p")
+        assertEquals("2", west[2].body["libraryId"].toString())
+        assertEquals("items/update", west.last().path)
+        // no library of the content: blocked with a message that names it, nothing added
+        val none = mutableListOf<Call>()
+        val blocked = repo(routes("hentai"), s, none).add("uuid-1", AddMode.REQUEST, presetOverride = "p")
+        assertEquals("No hentai library on Whisp: add one in Whisp → Settings → Libraries", assertIs<PanelState.Error>(blocked).message)
+        assertEquals(false, "items/add" in none.map { it.path })
+        // a preset without a library still adds by content
+        assertIs<PanelState.Missing>(repo(routes("jav"), Settings(whisparr = WhisparrDefaults(null, null))).add("uuid-1", AddMode.REQUEST))
     }
 
     @Test

@@ -63,9 +63,9 @@ class WhispRepository(
 
     override suspend fun status(): SystemStatus = api.status()
 
-    // 7A: only western libraries are offered.
+    // Every library (JAV and hentai too), western first: an add goes to a library of the scene's content.
     override suspend fun lists(): DownloaderLists = DownloaderLists(
-        roots = list { api.libraries().filter { it.content == "western" }.map { RootFolder(it.id, it.path, accessible = true, name = it.name, qualityProfileId = it.qualityProfileId) } },
+        roots = list { api.libraries().sortedBy { it.content != "western" }.map { RootFolder(it.id, it.path, accessible = true, name = it.name, qualityProfileId = it.qualityProfileId) } },
         profiles = list { api.profiles().map { QualityProfile(it.id, it.name) } },
         tags = list { api.userTags().map { WhisparrTag(it.id, it.name) }.sortedBy { it.label.lowercase() } },
     )
@@ -143,14 +143,23 @@ class WhispRepository(
     ): PanelState = guard {
         val s = settings.settings.first()
         val preset = presetOverride?.let { id -> s.allPresets.firstOrNull { it.id == id } } ?: s.resolvePreset(sceneTagIds, HAS_LIBRARY).first
-        val libraryId = preset.libraryId ?: return@guard PanelState.Error("Pick a library for preset \"${preset.name}\" in Settings → Whisp → Presets")
         val byRef = api.byRef(stashId)
         if (byRef.item != null) return@guard panelState(stashId) // already added elsewhere
+        val libraries = api.libraries()
+        // Whisp refuses a library of another content: the preset's library when it holds the scene's content, else the first one that does.
+        val content = byRef.content
+        val library =
+            libraries.firstOrNull { it.id == preset.libraryId && (content == null || it.content == content) }
+                ?: content?.let { c -> libraries.firstOrNull { it.content == c } }
+                ?: return@guard PanelState.Error(
+                    if (content == null) "Pick a library for preset \"${preset.name}\" in Settings → Whisp → Presets" else "No $content library on Whisp: add one in Whisp → Settings → Libraries",
+                )
         val monitored = preset.monitor != "none"
-        val itemId = api.addItem(byRef.sceneId, libraryId, monitored)
+        val itemId = api.addItem(byRef.sceneId, library.id, monitored)
         // The library's profile is the default: an override (or tags) is a second call. Before the search, so it searches with it.
-        val libraryProfile = if (preset.qualityProfileId != null) api.libraries().firstOrNull { it.id == libraryId }?.qualityProfileId else null
-        val profile = preset.qualityProfileId?.takeIf { it != libraryProfile }
+        // The preset's profile only on the preset's own library: a JAV or hentai library keeps its own.
+        val libraryProfile = library.qualityProfileId
+        val profile = preset.qualityProfileId?.takeIf { library.id == preset.libraryId && it != libraryProfile }
         if (profile != null || preset.whisparrTagIds.isNotEmpty()) api.updateItem(itemId, profile, preset.whisparrTagIds.ifEmpty { null })
         val scene =
             WhisparrScene(
@@ -159,7 +168,7 @@ class WhispRepository(
                 foreignId = stashId,
                 stashId = stashId,
                 monitored = monitored,
-                qualityProfileId = profile ?: libraryProfile ?: 0,
+                qualityProfileId = profile ?: libraryProfile,
             ).also {
                 stashByItem[itemId] = stashId
                 scenes[itemId] = it
