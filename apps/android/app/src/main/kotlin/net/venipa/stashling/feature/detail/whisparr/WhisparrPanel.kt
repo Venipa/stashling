@@ -59,9 +59,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import net.venipa.stashling.LocalAppContainer
 import net.venipa.stashling.R
+import net.venipa.stashling.core.downloads.DownloadRow
 import net.venipa.stashling.core.whisparr.AddMode
 import net.venipa.stashling.core.whisparr.PanelState
-import net.venipa.stashling.core.whisparr.QueueItem
 import net.venipa.stashling.core.whisparr.Release
 import net.venipa.stashling.core.whisparr.WhisparrScene
 import net.venipa.stashling.ds.ActionButton
@@ -229,7 +229,7 @@ private fun BarStatus(
             CircularProgressIndicator({ item.progress.toFloat().coerceIn(0f, 1f) }, Modifier.size(32.dp))
             Column {
                 Text(queueLabel(item), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val done = (item.size - item.sizeleft).toLong().coerceAtLeast(0)
+                val done = (item.size - item.left).toLong().coerceAtLeast(0)
                 Text(
                     stringResource(R.string.whisparr_progress, (item.progress * 100).toInt(), Formatter.formatShortFileSize(context, done), Formatter.formatShortFileSize(context, item.size.toLong())),
                     style = small,
@@ -324,7 +324,7 @@ private fun Pill(s: PanelState) {
             is PanelState.NotInLibrary -> stringResource(R.string.whisparr_not_in_library) to PillTone.Neutral
             is PanelState.Missing -> stringResource(if (s.scene.monitored) R.string.whisparr_missing else R.string.whisparr_unmonitored) to PillTone.Warn
             is PanelState.Searching -> stringResource(R.string.whisparr_searching) to PillTone.Neutral
-            is PanelState.InQueue -> queueLabel(s.item) to if (s.item.trackedDownloadStatus == "warning") PillTone.Warn else PillTone.Ok
+            is PanelState.InQueue -> queueLabel(s.item) to if (s.item.warning) PillTone.Warn else PillTone.Ok
             is PanelState.Failed -> stringResource(R.string.whisparr_failed) to PillTone.Error
             is PanelState.Downloaded -> stringResource(R.string.whisparr_downloaded) to PillTone.Ok
             is PanelState.Error -> stringResource(R.string.whisparr_error) to PillTone.Error
@@ -333,17 +333,14 @@ private fun Pill(s: PanelState) {
     StatusPill(text, tone)
 }
 
-/** Whisparr's own queue words, capitalised ("importPending" → "Import pending"). */
-internal fun queueLabel(item: QueueItem): String {
-    val raw = item.trackedDownloadState?.takeIf { it != "downloading" } ?: item.status
-    return raw.replace(Regex("([a-z])([A-Z])"), "$1 $2").lowercase().replaceFirstChar { it.uppercase() }
-}
+/** The server's own queue words (Whisparr: "Import pending"). */
+internal fun queueLabel(item: DownloadRow): String = item.stage ?: item.state.name
 
 @Composable
-internal fun QueueProgress(item: QueueItem) {
+internal fun QueueProgress(item: DownloadRow) {
     val context = LocalContext.current
     LinearProgressIndicator({ item.progress.toFloat().coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
-    val done = (item.size - item.sizeleft).toLong().coerceAtLeast(0)
+    val done = (item.size - item.left).toLong().coerceAtLeast(0)
     val line =
         stringResource(
             R.string.whisparr_progress,
@@ -352,11 +349,12 @@ internal fun QueueProgress(item: QueueItem) {
             Formatter.formatShortFileSize(context, item.size.toLong()),
         )
     val eta =
-        item.estimatedCompletionTime?.let {
-            DateUtils.getRelativeTimeSpanString(it.toEpochMilliseconds(), System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)
+        item.etaS?.let {
+            val now = System.currentTimeMillis()
+            DateUtils.getRelativeTimeSpanString(now + it * 1000, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE)
         }
     Text(listOfNotNull(line, eta).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    item.errorMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    item.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
 
 @Composable

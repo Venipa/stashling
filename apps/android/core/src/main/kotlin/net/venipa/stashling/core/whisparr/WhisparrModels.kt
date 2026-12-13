@@ -7,6 +7,8 @@ import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonObject
+import net.venipa.stashling.core.downloads.AddToken
+import net.venipa.stashling.core.downloads.DownloadRow
 import kotlin.time.Instant
 
 /** Lookup hit; `movie` is kept raw so it can be POSTed back as-is (what the Whisparr web UI does). */
@@ -129,13 +131,18 @@ data class SystemStatus(
     val urlBase: String? = null,
 )
 
+/** Whisparr: the lookup result an add posts back. */
+data class WhisparrLookup(
+    val json: JsonObject,
+) : AddToken
+
 sealed interface PanelState {
     data object Unavailable : PanelState
 
     data object Loading : PanelState
 
     data class NotInLibrary(
-        val lookup: JsonObject,
+        val lookup: AddToken,
         val excluded: Boolean,
     ) : PanelState
 
@@ -150,7 +157,7 @@ sealed interface PanelState {
 
     data class InQueue(
         val scene: WhisparrScene,
-        val item: QueueItem,
+        val item: DownloadRow,
     ) : PanelState
 
     data class Failed(

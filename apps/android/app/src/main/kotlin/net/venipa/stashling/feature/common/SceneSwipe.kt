@@ -223,7 +223,7 @@ class SceneSwipeController(private val c: AppContainer, private val scope: Corou
 
     /** On pointer-down: one state call per scene, cached [STATE_TTL_MS]; [invalidate]d by add / search / hide. */
     fun prefetch(sceneId: String) {
-        val repo = c.whisparr.value ?: return
+        val repo = c.downloader.value ?: return
         val hit = states.value[sceneId]
         if (hit != null && System.currentTimeMillis() - hit.second < STATE_TTL_MS) return
         scope.launch {
@@ -241,7 +241,7 @@ class SceneSwipeController(private val c: AppContainer, private val scope: Corou
     }
 
     fun add(sceneId: String, tagIds: List<String>) {
-        val repo = c.whisparr.value ?: return
+        val repo = c.downloader.value ?: return
         scope.launch {
             // In Whisparr already → search when missing, else only say so; never a second add or search.
             when (val now = repo.panelState(sceneId)) {
@@ -361,7 +361,7 @@ fun SwipeableScene(
 ) {
     val c = LocalAppContainer.current
     val ctrl = c.sceneActions
-    val whisparr by c.whisparr.collectAsState()
+    val whisparr by c.downloader.collectAsState()
     val states by ctrl.states.collectAsState()
     val known = addLabelFor(states[scene.id]?.first, presetNameOf(scene))
     val addLabel = if (whisparr == null) null else stringResource(known.res, known.arg)

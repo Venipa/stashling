@@ -31,12 +31,13 @@ import net.venipa.stashling.core.data.Settings
 import net.venipa.stashling.core.data.SettingsStore
 import net.venipa.stashling.core.data.SettingsStoreImpl
 import net.venipa.stashling.core.data.StashlingDatabase
+import net.venipa.stashling.core.downloads.Downloader
+import net.venipa.stashling.core.downloads.Downloaders
+import net.venipa.stashling.core.downloads.LiveEvent
 import net.venipa.stashling.core.stash.CachingStashDbApi
 import net.venipa.stashling.core.stash.StashDbClient
 import net.venipa.stashling.core.stash.newStashHttpClient
 import net.venipa.stashling.core.whisparr.LibraryBadge
-import net.venipa.stashling.core.whisparr.WhisparrClients
-import net.venipa.stashling.core.whisparr.WhisparrRepository
 import net.venipa.stashling.feature.common.apiValue
 import net.venipa.stashling.feature.lock.AppLockController
 
@@ -84,8 +85,8 @@ class AppContainer(context: Context) {
     // --- whisparr ---
     // Own client per account (never the StashDB one); null = not connected → PanelState.Unavailable.
     // shortcut: the previous client is not closed on account change (rare, small leak), close it if switching gets common.
-    val whisparr: StateFlow<WhisparrRepository?> = secrets.whisparr
-        .map { account -> account?.let { WhisparrRepository(WhisparrClients.create(it), settings) } }
+    val downloader: StateFlow<Downloader?> = secrets.whisparr
+        .map { account -> account?.let { Downloaders.create(it, settings) } }
         .stateIn(appScope, SharingStarted.Eagerly, null)
 
     // Library part of the tile badges (in library / downloaded); a full library call, so refreshed rarely (see [refreshWhisparrIndex]).
@@ -104,7 +105,7 @@ class AppContainer(context: Context) {
      * and every 10 min by the poller. Decoded off the main thread; errors keep the last index.
      */
     suspend fun refreshWhisparrIndex() {
-        val repo = whisparr.value ?: return run {
+        val repo = downloader.value ?: return run {
             libraryBadges.value = emptyMap()
             queuedStashIds.value = emptySet()
         }
@@ -114,22 +115,19 @@ class AppContainer(context: Context) {
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else System.err.println("Whisparr index failed: ${it::class.simpleName}: ${it.message}") }
     }
 
-    // Live updates (SignalR) while the app is visible; polls slow down to a fallback while connected.
-    private val whisparrLive: StateFlow<net.venipa.stashling.core.whisparr.WhisparrLive?> =
-        secrets.whisparr.map { account -> account?.let { net.venipa.stashling.core.whisparr.WhisparrLive(it) } }.stateIn(appScope, SharingStarted.Eagerly, null)
-
+    // Live updates (SignalR) while the app is visible; events only wake the pollers sooner.
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val whisparrLiveConnected: StateFlow<Boolean> =
-        whisparrLive.flatMapLatest { it?.connected ?: flowOf(false) }.stateIn(appScope, SharingStarted.Eagerly, false)
+        downloader.flatMapLatest { it?.connected ?: flowOf(false) }.stateIn(appScope, SharingStarted.Eagerly, false)
 
-    val whisparrEvents = MutableSharedFlow<net.venipa.stashling.core.whisparr.WhisparrEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val whisparrEvents = MutableSharedFlow<LiveEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** Run while the app is visible: one hub connection; movie/moviefile events refresh the tile index (debounced 5 s). Queue events go to the 3 s poller. */
     @OptIn(kotlinx.coroutines.FlowPreview::class)
     suspend fun runWhisparrLive(): Unit = coroutineScope {
         // 5 s: imports and bulk edits arrive as bursts of movie/moviefile events; each refresh decodes the whole library.
-        launch { whisparrEvents.filter { it.name == "movie" || it.name == "moviefile" }.debounce(5_000).collect { refreshWhisparrIndex() } }
-        whisparrLive.collectLatest { live -> live?.events?.collect { whisparrEvents.emit(it) } }
+        launch { whisparrEvents.filter { it is LiveEvent.Item }.debounce(5_000).collect { refreshWhisparrIndex() } }
+        downloader.collectLatest { d -> d?.live?.collect { whisparrEvents.emit(it) } }
     }
     // --- end whisparr ---
 }

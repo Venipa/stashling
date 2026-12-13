@@ -1,6 +1,11 @@
 package net.venipa.stashling.core.whisparr
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -12,6 +17,13 @@ import kotlinx.serialization.json.put
 import net.venipa.stashling.core.data.SettingsStore
 import net.venipa.stashling.core.data.TagRule
 import net.venipa.stashling.core.data.WhisparrPreset
+import net.venipa.stashling.core.downloads.DownloadRow
+import net.venipa.stashling.core.downloads.DownloadState
+import net.venipa.stashling.core.downloads.Downloader
+import net.venipa.stashling.core.downloads.DownloaderLists
+import net.venipa.stashling.core.downloads.HistoryEvent
+import net.venipa.stashling.core.downloads.HistoryKind
+import net.venipa.stashling.core.downloads.LiveEvent
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
@@ -22,17 +34,40 @@ class WhisparrRepository(
     private val api: WhisparrApi,
     private val settings: SettingsStore,
     private val now: () -> Instant = { Clock.System.now() },
-) {
-    /** For About: the server version. */
-    suspend fun status(): SystemStatus = api.status()
+    signalr: WhisparrLive? = null,
+) : Downloader {
+    override suspend fun status(): SystemStatus = api.status()
+
+    override suspend fun lists(): DownloaderLists = DownloaderLists(
+        roots = list { api.rootFolders().filter { it.accessible } },
+        profiles = list { api.qualityProfiles() },
+        tags = list { api.tags().sortedBy { it.label.lowercase() } },
+    )
+
+    private suspend fun <T> list(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    override suspend fun createTag(label: String): WhisparrTag = api.createTag(label)
+
+    override val live: Flow<LiveEvent> = signalr?.events?.mapNotNull { it.toLive() } ?: emptyFlow()
+
+    override val connected: StateFlow<Boolean> = signalr?.connected ?: MutableStateFlow(false)
+
+    // SignalR alone wasn't reliable: always poll, events only wake the pollers sooner.
+    override fun pollMs(active: Boolean): Long = if (active) 3_000L else 10_000L
 
     /**
      * Library first (`movie?stashId=`), else metadata lookup. Pass the id of a running search
      * ([PanelState.Searching.commandId]) so the panel stays in Searching until the command ends.
      */
-    suspend fun panelState(
+    override suspend fun panelState(
         stashId: String,
-        searchCommandId: Int? = null,
+        searchCommandId: Int?,
     ): PanelState = guard {
         val scene = api.movieByStashId(stashId).firstOrNull()
         if (scene == null) {
@@ -40,7 +75,7 @@ class WhisparrRepository(
         } else {
             val command = searchCommandId?.let { api.command(it) }
             val queue = api.queue(scene.id)
-            derivePanelState(scene, queue, command, grabbedPending = grabbedNotQueued(scene, queue, command))
+            derivePanelState(scene, queue, command, grabbedPending = grabbedNotQueued(scene, queue, command), now = now())
         }
     }
 
@@ -60,7 +95,7 @@ class WhisparrRepository(
     }
 
     /** Badge per StashDB scene id for list tiles: downloaded (has file) > in library (wanted). Throws WhisparrError. */
-    suspend fun libraryIndex(): Map<String, LibraryBadge> = run {
+    override suspend fun libraryIndex(): Map<String, LibraryBadge> = run {
         // DOWNLOADING is overlaid from the queue by the caller (polled far more often than this full library call).
         // Index under both ids: StashDB tiles carry the StashDB UUID, which Whisparr stores as stashId and/or foreignId.
         api.movies().flatMap { m ->
@@ -73,14 +108,14 @@ class WhisparrRepository(
     }
 
     /** The preset an add of a scene with these StashDB tag ids uses, and the rule that picked it (null = Default). */
-    suspend fun resolvePreset(sceneTagIds: Collection<String>): Pair<WhisparrPreset, TagRule?> = settings.settings.first().resolvePreset(sceneTagIds)
+    override suspend fun resolvePreset(sceneTagIds: Collection<String>): Pair<WhisparrPreset, TagRule?> = settings.settings.first().resolvePreset(sceneTagIds)
 
     /** Adds with the preset resolved from [sceneTagIds], or [presetOverride] (a preset id) for this add only. */
-    suspend fun add(
+    override suspend fun add(
         stashId: String,
         mode: AddMode,
-        sceneTagIds: Collection<String> = emptyList(),
-        presetOverride: String? = null,
+        sceneTagIds: Collection<String>,
+        presetOverride: String?,
     ): PanelState = guard {
         val s = settings.settings.first()
         val preset = presetOverride?.let { id -> s.allPresets.firstOrNull { it.id == id } } ?: s.resolvePreset(sceneTagIds).first
@@ -96,35 +131,35 @@ class WhisparrRepository(
         if (mode == AddMode.QUEUE) searching(scene) else PanelState.Missing(scene)
     }
 
-    suspend fun search(movieId: Int): PanelState = guard { searching(api.movie(movieId)) }
+    override suspend fun search(movieId: Int): PanelState = guard { searching(api.movie(movieId)) }
 
-    suspend fun releases(movieId: Int): List<Release> = api.releases(movieId)
+    override suspend fun releases(movieId: Int): List<Release> = api.releases(movieId)
 
-    suspend fun grab(
+    override suspend fun grab(
         release: Release,
         movieId: Int,
     ) = api.grab(release.guid, release.indexerId, movieId)
 
-    suspend fun setMonitored(
+    override suspend fun setMonitored(
         scene: WhisparrScene,
         on: Boolean,
     ) = api.setMonitored(listOf(scene.id), on)
 
-    suspend fun queue(): List<QueueItem> = api.queue()
+    override suspend fun queue(): List<DownloadRow> = api.queue().map { it.toRow(now()) }
 
     /** Removes from the download client too; [blocklist] = never grab this release again (Whisparr then searches anew). */
-    suspend fun removeFromQueue(
+    override suspend fun removeFromQueue(
         id: Int,
         blocklist: Boolean,
     ) = api.removeFromQueue(id, blocklist)
 
-    suspend fun history(since: Instant): List<HistoryItem> = api.historySince(since)
+    override suspend fun history(since: Instant): List<HistoryEvent> = api.historySince(since).mapNotNull { it.toEvent() }
 
     /**
      * Grabbed / imported / failed events since the stored cursor, oldest first; advances the cursor.
      * First run only sets the cursor to now (no backlog of old notifications).
      */
-    suspend fun newEvents(): List<HistoryItem> {
+    override suspend fun newEvents(): List<HistoryEvent> {
         val cursorMs = settings.settings.first().historyCursor
         if (cursorMs == null) {
             val start = now().toEpochMilliseconds()
@@ -134,9 +169,10 @@ class WhisparrRepository(
         val events =
             api
                 .historySince(Instant.fromEpochMilliseconds(cursorMs))
-                .filter { it.eventType in NOTIFY_EVENTS && it.date.toEpochMilliseconds() > cursorMs }
-                .sortedBy { it.date }
-        events.lastOrNull()?.let { last -> settings.update { it.copy(historyCursor = last.date.toEpochMilliseconds()) } }
+                .mapNotNull { it.toEvent() }
+                .filter { it.at.toEpochMilliseconds() > cursorMs }
+                .sortedBy { it.at }
+        events.lastOrNull()?.let { last -> settings.update { it.copy(historyCursor = last.at.toEpochMilliseconds()) } }
         return events
     }
 
@@ -144,7 +180,7 @@ class WhisparrRepository(
         val lookup =
             api.lookupScene(stashId).firstNotNullOfOrNull { it.movie }
                 ?: return PanelState.Error("Whisparr can't find this scene in its metadata")
-        return PanelState.NotInLibrary(lookup, excluded = lookup["isExcluded"]?.jsonPrimitive?.booleanOrNull == true)
+        return PanelState.NotInLibrary(WhisparrLookup(lookup), excluded = lookup["isExcluded"]?.jsonPrimitive?.booleanOrNull == true)
     }
 
     private suspend fun searching(scene: WhisparrScene): PanelState = PanelState.Searching(scene, api.command(SEARCH_COMMAND, listOf(scene.id)).id)
@@ -159,13 +195,65 @@ class WhisparrRepository(
 
     companion object {
         const val SEARCH_COMMAND = "MoviesSearch"
-        val NOTIFY_EVENTS = setOf("grabbed", "downloadFolderImported", "downloadFailed")
     }
 }
 
 private val FAILED_STATES = setOf("failed", "failedPending")
 private val RUNNING_COMMAND = setOf("queued", "started")
 private val GRAB_WINDOW = 3.minutes
+
+// Whisparr's queue `status` values that mean "not downloading yet".
+private val WAITING = setOf("queued", "paused", "delay", "downloadClientUnavailable")
+private val IMPORTING = setOf("importBlocked", "importPending", "importing", "imported")
+
+private fun QueueItem.isFailed() = trackedDownloadState in FAILED_STATES || status == "failed"
+
+internal fun QueueItem.toRow(now: Instant): DownloadRow = DownloadRow(
+    id = id,
+    itemId = movieId,
+    stashId = movie?.let { it.stashId ?: it.foreignId },
+    title = movie?.title ?: title.orEmpty(),
+    size = size,
+    left = sizeleft,
+    etaS = estimatedCompletionTime?.let { (it - now).inWholeSeconds },
+    state =
+    when {
+        isFailed() -> DownloadState.Failed
+        status in WAITING -> DownloadState.Queued
+        trackedDownloadState in IMPORTING -> DownloadState.Importing
+        else -> DownloadState.Downloading
+    },
+    warning = trackedDownloadStatus == "warning" || status == "warning",
+    message = errorMessage,
+    // Whisparr's own queue words ("importPending" → "Import pending").
+    stage = (trackedDownloadState?.takeIf { it != "downloading" } ?: status).replace(Regex("([a-z])([A-Z])"), "$1 $2").lowercase().replaceFirstChar { it.uppercase() },
+    webPath = movie?.titleSlug?.let { "/movie/$it" },
+)
+
+/** Only the events people are told about; everything else (renames, deletes, …) is null. */
+internal fun HistoryItem.toEvent(): HistoryEvent? {
+    val kind =
+        when (eventType) {
+            "grabbed" -> HistoryKind.Grabbed
+            "downloadFolderImported" -> HistoryKind.Imported
+            "downloadFailed" -> HistoryKind.Failed
+            else -> return null
+        }
+    return HistoryEvent(movieId, movie?.let { it.stashId ?: it.foreignId }, movie?.title ?: sourceTitle, date, kind)
+}
+
+internal fun WhisparrEvent.toLive(): LiveEvent? = when (name) {
+    "queue" -> LiveEvent.Queue
+
+    "movie" -> LiveEvent.Item(id, stashId)
+
+    // The id of a file event is the file's, not the scene's.
+    "moviefile" -> LiveEvent.Item(null, null)
+
+    "command" -> if (id != null && status !in RUNNING_COMMAND) LiveEvent.SearchDone(id) else null
+
+    else -> null
+}
 
 /**
  * Queue beats file (an upgrade can be downloading while a file exists); failed queue items are their own state,
@@ -176,14 +264,15 @@ internal fun derivePanelState(
     queue: List<QueueItem>,
     searchCommand: CommandRes?,
     grabbedPending: Boolean = false,
+    now: Instant = Clock.System.now(),
 ): PanelState {
     val item = queue.firstOrNull { it.movieId == scene.id }
     val running = searchCommand?.takeIf { it.status in RUNNING_COMMAND }
     return when {
-        item != null && (item.trackedDownloadState in FAILED_STATES || item.status == "failed") ->
+        item != null && item.isFailed() ->
             if (running != null) PanelState.Searching(scene, running.id) else PanelState.Failed(scene, item.errorMessage)
 
-        item != null -> PanelState.InQueue(scene, item)
+        item != null -> PanelState.InQueue(scene, item.toRow(now))
 
         scene.hasFile == true -> PanelState.Downloaded(scene)
 

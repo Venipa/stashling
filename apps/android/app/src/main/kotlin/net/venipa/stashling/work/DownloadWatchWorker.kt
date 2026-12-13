@@ -19,8 +19,8 @@ class DownloadWatchWorker(
     override suspend fun doWork(): Result {
         val container = (applicationContext as StashlingApp).container
         if (container.secrets.whisparr.value == null) return Result.success()
-        // container.whisparr is built asynchronously at process start; a cold worker may get here first.
-        val repo = container.whisparr.value ?: withTimeoutOrNull(10_000) { container.whisparr.filterNotNull().first() } ?: return Result.retry()
+        // container.downloader is built asynchronously at process start; a cold worker may get here first.
+        val repo = container.downloader.value ?: withTimeoutOrNull(10_000) { container.downloader.filterNotNull().first() } ?: return Result.retry()
         return try {
             // Periodic and follow-up runs can overlap: one reader of the cursor at a time, or both notify the same events.
             lock.withLock { repo.newEvents().forEach { DownloadNotifications.show(applicationContext, it) } }

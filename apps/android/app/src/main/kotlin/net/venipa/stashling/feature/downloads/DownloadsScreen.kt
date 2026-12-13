@@ -39,9 +39,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.venipa.stashling.LocalAppContainer
 import net.venipa.stashling.R
-import net.venipa.stashling.core.whisparr.HistoryItem
-import net.venipa.stashling.core.whisparr.QueueItem
-import net.venipa.stashling.core.whisparr.WhisparrScene
+import net.venipa.stashling.core.downloads.DownloadRow
+import net.venipa.stashling.core.downloads.DownloadState
+import net.venipa.stashling.core.downloads.HistoryEvent
+import net.venipa.stashling.core.downloads.HistoryKind
 import net.venipa.stashling.ds.ActionButton
 import net.venipa.stashling.ds.ActionSheet
 import net.venipa.stashling.ds.CardTone
@@ -95,9 +96,9 @@ fun DownloadsScreen(
         }
     }
     val nav = LocalNavigator.current
-    val open: (WhisparrScene?) -> Unit = { scene -> scene?.let { nav.push(SceneDetailRoute(it.stashId ?: it.foreignId)) } }
-    var actionsFor by remember { mutableStateOf<QueueItem?>(null) }
-    var confirm by remember { mutableStateOf<Pair<QueueItem, Boolean>?>(null) }
+    val open: (String?) -> Unit = { stashId -> stashId?.let { nav.push(SceneDetailRoute(it)) } }
+    var actionsFor by remember { mutableStateOf<DownloadRow?>(null) }
+    var confirm by remember { mutableStateOf<Pair<DownloadRow, Boolean>?>(null) }
 
     // Pure content under the status-bar band; Saved | Downloads lives on the dock.
     Scaffold { padding ->
@@ -131,18 +132,18 @@ fun DownloadsScreen(
                             }
                         }
                     }
-                    queueGroup("downloading", R.string.library_dl_downloading, sections.downloading, true, { open(it.movie) }, { actionsFor = it })
-                    queueGroup("queued", R.string.library_dl_queued, sections.queued, false, { open(it.movie) }, { actionsFor = it })
+                    queueGroup("downloading", R.string.library_dl_downloading, sections.downloading, true, { open(it.stashId) }, { actionsFor = it })
+                    queueGroup("queued", R.string.library_dl_queued, sections.queued, false, { open(it.stashId) }, { actionsFor = it })
                     // Failed: queue failures (with actions) and failures that already left the queue, one group.
                     val failedCount = sections.failed.size + sections.failedHistory.size
                     if (failedCount > 0) {
                         item(key = "h-failed") { GroupHeader(stringResource(R.string.library_dl_failed, failedCount)) }
-                        itemsIndexed(sections.failed, key = { _, q -> "q${q.id}" }) { i, q -> QueueRow(q, groupItemShape(i, failedCount), false, { open(q.movie) }, { actionsFor = q }) }
-                        itemsIndexed(sections.failedHistory, key = { _, h -> "h${h.id}" }) { i, h -> HistoryRow(h, groupItemShape(sections.failed.size + i, failedCount)) { open(h.movie) } }
+                        itemsIndexed(sections.failed, key = { _, q -> "q${q.id}" }) { i, q -> QueueRow(q, groupItemShape(i, failedCount), false, { open(q.stashId) }, { actionsFor = q }) }
+                        itemsIndexed(sections.failedHistory, key = { _, h -> h.key() }) { i, h -> HistoryRow(h, groupItemShape(sections.failed.size + i, failedCount)) { open(h.stashId) } }
                     }
                     if (sections.imported.isNotEmpty()) {
                         item(key = "h-imported") { GroupHeader(stringResource(R.string.library_dl_imported, sections.imported.size)) }
-                        itemsIndexed(sections.imported, key = { _, h -> "h${h.id}" }) { i, h -> HistoryRow(h, groupItemShape(i, sections.imported.size)) { open(h.movie) } }
+                        itemsIndexed(sections.imported, key = { _, h -> h.key() }) { i, h -> HistoryRow(h, groupItemShape(i, sections.imported.size)) { open(h.stashId) } }
                     }
                 }
             }
@@ -153,11 +154,11 @@ fun DownloadsScreen(
     val whisparrBase = LocalAppContainer.current.secrets.whisparr.collectAsStateWithLifecycle().value?.baseUrl
     val ctx = LocalContext.current
     actionsFor?.let { item ->
-        val slug = item.movie?.titleSlug
+        val path = item.webPath
         ActionSheet(
-            item.movie?.title ?: item.title,
+            item.title,
             listOfNotNull(
-                if (slug != null && whisparrBase != null) SheetAction(stringResource(R.string.whisparr_open), StashlingIcons.OpenExternal) { openLink(ctx, "$whisparrBase/movie/$slug") } else null,
+                if (path != null && whisparrBase != null) SheetAction(stringResource(R.string.whisparr_open), StashlingIcons.OpenExternal) { openLink(ctx, "$whisparrBase$path") } else null,
                 SheetAction(stringResource(R.string.downloads_remove), StashlingIcons.Delete, destructive = true) { confirm = item to false },
                 SheetAction(stringResource(R.string.downloads_blocklist), StashlingIcons.Close, destructive = true) { confirm = item to true },
             ),
@@ -178,16 +179,18 @@ fun DownloadsScreen(
     }
 }
 
+private fun HistoryEvent.key() = "h$itemId-$kind-${at.toEpochMilliseconds()}"
+
 @Composable
 private fun GroupHeader(text: String) = SectionHeader(text, Modifier.padding(top = Space.M, bottom = Space.Xs))
 
 private fun LazyListScope.queueGroup(
     key: String,
     @StringRes title: Int,
-    rows: List<QueueItem>,
+    rows: List<DownloadRow>,
     progress: Boolean,
-    onOpen: (QueueItem) -> Unit,
-    onLongPress: (QueueItem) -> Unit,
+    onOpen: (DownloadRow) -> Unit,
+    onLongPress: (DownloadRow) -> Unit,
 ) {
     if (rows.isEmpty()) return
     item(key = "h-$key") { GroupHeader(stringResource(title, rows.size)) }
@@ -197,43 +200,43 @@ private fun LazyListScope.queueGroup(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QueueRow(
-    item: QueueItem,
+    item: DownloadRow,
     shape: Shape,
     progress: Boolean,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
 ) = TonalCard(Modifier.clip(shape).combinedClickable(onLongClick = onLongPress, onClick = onOpen), shape = shape) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.S)) {
-        Text(item.movie?.title ?: item.title.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val tone =
             when {
-                item.trackedDownloadState in setOf("failed", "failedPending") || item.status == "failed" -> PillTone.Error
-                item.trackedDownloadStatus == "warning" || item.status == "warning" -> PillTone.Warn
+                item.state == DownloadState.Failed -> PillTone.Error
+                item.warning -> PillTone.Warn
                 else -> PillTone.Ok
             }
         StatusPill(queueLabel(item), tone)
     }
-    if (progress) QueueProgress(item) else item.errorMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    if (progress) QueueProgress(item) else item.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 @Composable
 private fun HistoryRow(
-    item: HistoryItem,
+    item: HistoryEvent,
     shape: Shape,
     onOpen: () -> Unit,
-) = TonalCard(shape = shape, onClick = item.movie?.let { onOpen }) {
+) = TonalCard(shape = shape, onClick = item.stashId?.let { onOpen }) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.S)) {
-        Text(item.movie?.title ?: item.sourceTitle, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val (label, tone) =
-            when (item.eventType) {
-                "grabbed" -> R.string.downloads_event_grabbed to PillTone.Neutral
-                "downloadFolderImported" -> R.string.downloads_event_imported to PillTone.Ok
-                else -> R.string.downloads_event_failed to PillTone.Error
+            when (item.kind) {
+                HistoryKind.Grabbed -> R.string.downloads_event_grabbed to PillTone.Neutral
+                HistoryKind.Imported -> R.string.downloads_event_imported to PillTone.Ok
+                HistoryKind.Failed -> R.string.downloads_event_failed to PillTone.Error
             }
         StatusPill(stringResource(label), tone)
     }
     Text(
-        DateUtils.getRelativeTimeSpanString(item.date.toEpochMilliseconds(), System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString(),
+        DateUtils.getRelativeTimeSpanString(item.at.toEpochMilliseconds(), System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString(),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

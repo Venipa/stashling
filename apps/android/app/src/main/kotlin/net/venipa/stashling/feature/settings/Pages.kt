@@ -37,7 +37,6 @@ import net.venipa.stashling.core.data.ThemeMode
 import net.venipa.stashling.core.data.WhisparrDefaults
 import net.venipa.stashling.core.whisparr.QualityProfile
 import net.venipa.stashling.core.whisparr.RootFolder
-import net.venipa.stashling.core.whisparr.WhisparrClients
 import net.venipa.stashling.ds.ActionButton
 import net.venipa.stashling.ds.ConfirmSheet
 import net.venipa.stashling.ds.GroupRow

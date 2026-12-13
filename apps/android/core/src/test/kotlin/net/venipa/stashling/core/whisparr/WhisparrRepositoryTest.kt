@@ -17,9 +17,14 @@ import net.venipa.stashling.core.data.TagRule
 import net.venipa.stashling.core.data.WhisparrDefaults
 import net.venipa.stashling.core.data.WhisparrPreset
 import net.venipa.stashling.core.data.asPreset
+import net.venipa.stashling.core.downloads.DownloadRow
+import net.venipa.stashling.core.downloads.DownloadState
+import net.venipa.stashling.core.downloads.HistoryKind
+import net.venipa.stashling.core.downloads.LiveEvent
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class WhisparrRepositoryTest {
@@ -198,9 +203,70 @@ class WhisparrRepositoryTest {
         assertEquals(emptyList(), repo.newEvents()) // first run: cursor only
         assertEquals(t0.toEpochMilliseconds(), settings.state.value.historyCursor)
 
-        assertEquals(listOf(1, 3), repo.newEvents().map { it.id })
+        assertEquals(listOf(HistoryKind.Grabbed, HistoryKind.Imported), repo.newEvents().map { it.kind })
         assertEquals(t0, askedSince)
         assertEquals(Instant.parse("2026-11-22T10:09:00Z").toEpochMilliseconds(), settings.state.value.historyCursor)
+    }
+
+    @Test
+    fun `queue item maps to a neutral row`() {
+        val now = Instant.parse("2026-11-22T10:00:00Z")
+        fun state(
+            status: String,
+            tracked: String? = null,
+        ) = queueItem(status, tracked).toRow(now).state
+        // failed beats everything, by tracked state or by status
+        assertEquals(DownloadState.Failed, state("downloading", "failed"))
+        assertEquals(DownloadState.Failed, state("queued", "failedPending"))
+        assertEquals(DownloadState.Failed, state("failed"))
+        // waiting statuses
+        listOf("queued", "paused", "delay", "downloadClientUnavailable").forEach { assertEquals(DownloadState.Queued, state(it, "downloading"), it) }
+        // import states count as the downloading group but are told apart
+        listOf("importBlocked", "importPending", "importing", "imported").forEach { assertEquals(DownloadState.Importing, state("completed", it), it) }
+        // everything else downloads
+        assertEquals(DownloadState.Downloading, state("downloading", "downloading"))
+        assertEquals(DownloadState.Downloading, state("downloading"))
+        assertEquals(DownloadState.Downloading, state("completed", "ignored"))
+
+        // warning from either field
+        assertEquals(false, queueItem().toRow(now).warning)
+        assertEquals(true, queueItem().copy(trackedDownloadStatus = "warning").toRow(now).warning)
+        assertEquals(true, queueItem(status = "warning").toRow(now).warning)
+
+        val row =
+            QueueItem(
+                9, 7, "raw", 200.0, 50.0, now + 90.seconds, "completed", "importPending", errorMessage = "boom",
+                movie = WhisparrScene(7, "Pretty", "fid", stashId = null, titleSlug = "pretty-slug"),
+            ).toRow(now)
+        assertEquals(
+            DownloadRow(9, 7, "fid", "Pretty", 200.0, 50.0, 90, DownloadState.Importing, false, "boom", "Import pending", "/movie/pretty-slug"),
+            row,
+        )
+        assertEquals(0.75, row.progress)
+        // no movie: raw title, no ids, stage from status
+        val bare = QueueItem(1, null, null, 0.0, 0.0, null, "paused").toRow(now)
+        assertEquals(DownloadRow(1, null, null, "", 0.0, 0.0, null, DownloadState.Queued, false, null, "Paused"), bare)
+    }
+
+    @Test
+    fun `history and live events map to neutral ones`() {
+        val at = Instant.parse("2026-11-22T10:00:00Z")
+        val movie = WhisparrScene(7, "Pretty", "fid", stashId = "sid")
+        assertEquals(HistoryKind.Grabbed, HistoryItem(1, 7, "src", at, "grabbed").toEvent()?.kind)
+        assertEquals(HistoryKind.Imported, HistoryItem(1, 7, "src", at, "downloadFolderImported").toEvent()?.kind)
+        assertEquals(HistoryKind.Failed, HistoryItem(1, 7, "src", at, "downloadFailed").toEvent()?.kind)
+        assertEquals(null, HistoryItem(1, 7, "src", at, "movieFileRenamed").toEvent())
+        assertEquals(net.venipa.stashling.core.downloads.HistoryEvent(7, "sid", "Pretty", at, HistoryKind.Grabbed), HistoryItem(1, 7, "src", at, "grabbed", movie).toEvent())
+        assertEquals(net.venipa.stashling.core.downloads.HistoryEvent(7, null, "src", at, HistoryKind.Grabbed), HistoryItem(1, 7, "src", at, "grabbed").toEvent())
+
+        assertEquals(LiveEvent.Queue, WhisparrEvent("queue", "sync").toLive())
+        assertEquals(LiveEvent.Item(42, "abc"), WhisparrEvent("movie", "updated", id = 42, stashId = "abc").toLive())
+        assertEquals(LiveEvent.Item(null, null), WhisparrEvent("moviefile", "updated", id = 3).toLive())
+        assertEquals(LiveEvent.SearchDone(7), WhisparrEvent("command", "updated", id = 7, commandName = "MoviesSearch", status = "completed").toLive())
+        assertEquals(null, WhisparrEvent("command", "updated", id = 7, status = "started").toLive())
+        assertEquals(null, WhisparrEvent("command", "updated", id = 7, status = "queued").toLive())
+        assertEquals(null, WhisparrEvent("version").toLive())
+        assertEquals(null, WhisparrEvent("queue/status").toLive())
     }
 
     @Test

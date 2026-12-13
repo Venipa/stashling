@@ -58,7 +58,7 @@ private fun sceneMenuItems(scene: SceneCard): List<ContextMenuItem> {
     val c = LocalAppContainer.current
     val ctrl = c.sceneActions
     val context = LocalContext.current
-    val repo by c.whisparr.collectAsState()
+    val repo by c.downloader.collectAsState()
     val whisparrBase = c.secrets.whisparr.collectAsState().value?.baseUrl
     val states by ctrl.states.collectAsState()
     LaunchedEffect(scene.id, repo) { ctrl.prefetch(scene.id) }

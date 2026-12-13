@@ -23,10 +23,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import net.venipa.stashling.LocalAppContainer
 import net.venipa.stashling.R
 import net.venipa.stashling.core.data.WhisparrAccount
 import net.venipa.stashling.core.data.WhisparrDefaults
-import net.venipa.stashling.core.whisparr.WhisparrClients
+import net.venipa.stashling.core.downloads.Downloaders
 import net.venipa.stashling.core.whisparr.WhisparrError
 import net.venipa.stashling.core.whisparr.WhisparrLogin
 import net.venipa.stashling.core.whisparr.normalizeWhisparrUrl
@@ -52,6 +53,7 @@ internal fun WhisparrStep(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val settings = LocalAppContainer.current.settings
     var url by rememberSaveable { mutableStateOf("") }
     var needCreds by rememberSaveable { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(0) }
@@ -115,19 +117,18 @@ internal fun WhisparrStep(
                     }
                 password = ""
                 val acc = WhisparrAccount(base, key, ignoreCert)
-                val api = WhisparrClients.create(acc)
+                val api = Downloaders.create(acc, settings)
                 val status = api.status()
                 if ((status.version.substringBefore('.').toIntOrNull() ?: 0) < 3) {
                     error = tooOld
                     return@launch
                 }
                 // Defaults are a convenience: if either list fails the step still connects and the defaults are set later.
-                val roots = runCatching { api.rootFolders().filter { it.accessible } }.getOrNull()
-                val profiles = runCatching { api.qualityProfiles() }.getOrNull()
-                setLater = roots == null || profiles == null
-                state.roots = roots.orEmpty()
-                state.profiles = profiles.orEmpty()
-                state.defaults = WhisparrDefaults(roots?.firstOrNull()?.path, profiles?.firstOrNull()?.id)
+                val lists = api.lists()
+                setLater = lists.roots == null || lists.profiles == null
+                state.roots = lists.roots.orEmpty()
+                state.profiles = lists.profiles.orEmpty()
+                state.defaults = WhisparrDefaults(lists.roots?.firstOrNull()?.path, lists.profiles?.firstOrNull()?.id)
                 state.whisparr = acc
             } catch (e: CancellationException) {
                 throw e

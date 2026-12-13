@@ -326,7 +326,7 @@ private fun SceneActionsSheet(
 ) {
     val c = LocalAppContainer.current
     val context = LocalContext.current
-    val whisparr by c.whisparr.collectAsState()
+    val whisparr by c.downloader.collectAsState()
     val id = scene.id
     val panel: WhisparrPanelViewModel = viewModel(key = "whisparr-$id") { WhisparrPanelViewModel(id, c) }
     val panelState by panel.state.collectAsState()

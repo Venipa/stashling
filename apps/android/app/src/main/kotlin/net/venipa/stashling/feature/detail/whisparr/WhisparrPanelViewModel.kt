@@ -24,13 +24,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import net.venipa.stashling.AppContainer
 import net.venipa.stashling.core.data.TagRule
 import net.venipa.stashling.core.data.WhisparrPreset
+import net.venipa.stashling.core.downloads.Downloader
+import net.venipa.stashling.core.downloads.LiveEvent
 import net.venipa.stashling.core.stash.StashError
 import net.venipa.stashling.core.whisparr.AddMode
 import net.venipa.stashling.core.whisparr.PanelState
 import net.venipa.stashling.core.whisparr.Release
 import net.venipa.stashling.core.whisparr.WhisparrError
-import net.venipa.stashling.core.whisparr.WhisparrEvent
-import net.venipa.stashling.core.whisparr.WhisparrRepository
 import net.venipa.stashling.core.whisparr.WhisparrScene
 import java.io.IOException
 
@@ -116,36 +116,35 @@ class WhisparrPanelViewModel(
     private var releasesJob: Job? = null
 
     /**
-     * Run while the panel is visible (the composable ties it to STARTED): 5 s while searching/downloading, else 30 s.
+     * Run while the panel is visible (the composable ties it to STARTED): the server's pollMs (active while searching/downloading).
      * Wakes early when an action flips that, and refreshes as soon as the Whisparr client is built (cold start).
      */
     suspend fun poll() {
         while (true) {
             refresh()
-            if (container.whisparr.value == null) {
-                container.whisparr.filterNotNull().first()
+            val downloader = container.downloader.value
+            if (downloader == null) {
+                container.downloader.filterNotNull().first()
                 continue
             }
             val active = isActive(_state.value)
-            // Live (SignalR): this scene's movie/command events or any queue change wake it; the timer is the fallback.
-            // SignalR alone wasn't reliable — always poll (3 s active / 10 s idle); events only wake it sooner.
-            val wait = if (active) ACTIVE_MS else IDLE_MS
+            // Live: this scene's movie/command events or any queue change wake it; the timer is the fallback.
+            val wait = downloader.pollMs(active)
             val woke =
                 withTimeoutOrNull(wait) {
                     merge(_state.filter { isActive(it) != active }, container.whisparrEvents.filter { concerns(it) }, container.whisparrLiveConnected.drop(1)).first()
                 }
             // Queue events come in bursts (every progress tick): one refresh per burst.
-            if (woke is WhisparrEvent) delay(EVENT_SETTLE_MS)
+            if (woke is LiveEvent) delay(EVENT_SETTLE_MS)
         }
     }
 
     private fun isActive(s: PanelState) = s is PanelState.Searching || s is PanelState.InQueue
 
-    private fun concerns(e: WhisparrEvent): Boolean = when (e.name) {
-        "movie" -> e.stashId == stashId || (e.id != null && e.id == sceneOf(_state.value)?.id)
-        "command" -> e.id != null && e.id == searchCommandId && e.status != "queued" && e.status != "started"
-        "queue" -> true
-        else -> false
+    private fun concerns(e: LiveEvent): Boolean = when (e) {
+        is LiveEvent.Item -> e.stashId == stashId || (e.id != null && e.id == sceneOf(_state.value)?.id)
+        is LiveEvent.SearchDone -> e.id == searchCommandId
+        LiveEvent.Queue -> true
     }
 
     private fun sceneOf(s: PanelState): WhisparrScene? = when (s) {
@@ -158,7 +157,7 @@ class WhisparrPanelViewModel(
     }
 
     private suspend fun refresh() = refreshLock.withLock {
-        val repo = container.whisparr.value
+        val repo = container.downloader.value
         if (repo == null) {
             // Account present but the client is still being built: stay Loading.
             if (container.secrets.whisparr.value == null) _state.value = PanelState.Unavailable
@@ -209,7 +208,7 @@ class WhisparrPanelViewModel(
         movieId: Int,
         expired: Boolean = false,
     ) {
-        val repo = container.whisparr.value ?: return
+        val repo = container.downloader.value ?: return
         releasesJob?.cancel()
         _releases.value = ReleasesUi(movieId, expired = expired)
         releasesJob =
@@ -227,7 +226,7 @@ class WhisparrPanelViewModel(
 
     fun grab(release: Release) {
         val sheet = _releases.value ?: return
-        val repo = container.whisparr.value ?: return
+        val repo = container.downloader.value ?: return
         _releases.value = sheet.copy(grabbing = release.guid, error = null)
         viewModelScope.launch {
             try {
@@ -249,9 +248,9 @@ class WhisparrPanelViewModel(
         _releases.value = null
     }
 
-    private fun action(block: suspend (WhisparrRepository) -> Unit) {
+    private fun action(block: suspend (Downloader) -> Unit) {
         if (_busy.value) return
-        val repo = container.whisparr.value ?: return
+        val repo = container.downloader.value ?: return
         _noRelease.value = false
         _busy.value = true
         viewModelScope.launch {
@@ -273,8 +272,6 @@ class WhisparrPanelViewModel(
     }
 
     private companion object {
-        const val ACTIVE_MS = 3_000L
-        const val IDLE_MS = 10_000L
         const val EVENT_SETTLE_MS = 1_000L
     }
 }

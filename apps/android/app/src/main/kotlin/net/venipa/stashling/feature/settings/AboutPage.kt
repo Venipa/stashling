@@ -70,7 +70,7 @@ internal fun AboutPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val stash by container.secrets.stash.collectAsState()
     val whisparrAccount by container.secrets.whisparr.collectAsState()
-    val whisparr by container.whisparr.collectAsState()
+    val whisparr by container.downloader.collectAsState()
     // null = checking; "" = not reachable.
     var whisparrVersion by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(whisparr) {

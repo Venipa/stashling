@@ -70,7 +70,6 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -79,18 +78,19 @@ import net.venipa.stashling.LocalAppContainer
 import net.venipa.stashling.R
 import net.venipa.stashling.core.data.DEFAULT_PRESET_ID
 import net.venipa.stashling.core.data.Settings
+import net.venipa.stashling.core.data.SettingsStore
 import net.venipa.stashling.core.data.TagRule
 import net.venipa.stashling.core.data.WhisparrAccount
 import net.venipa.stashling.core.data.WhisparrDefaults
 import net.venipa.stashling.core.data.WhisparrPreset
 import net.venipa.stashling.core.data.asDefaults
+import net.venipa.stashling.core.downloads.Downloaders
 import net.venipa.stashling.core.stash.StashError
 import net.venipa.stashling.core.stash.Tag
 import net.venipa.stashling.core.stash.TagCategory
 import net.venipa.stashling.core.stash.TagFilter
 import net.venipa.stashling.core.whisparr.QualityProfile
 import net.venipa.stashling.core.whisparr.RootFolder
-import net.venipa.stashling.core.whisparr.WhisparrClients
 import net.venipa.stashling.core.whisparr.WhisparrError
 import net.venipa.stashling.core.whisparr.WhisparrTag
 import net.venipa.stashling.ds.ActionButton
@@ -156,7 +156,7 @@ internal fun WhisparrSettings(
     val settings = container.settingsState.collectAsState().value ?: return
     var lists by remember { mutableStateOf<WhisparrLists?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(account, attempt) { lists = account?.let { loadLists(it) } }
+    LaunchedEffect(account, attempt) { lists = account?.let { loadLists(it, container.settings) } }
     val retry: () -> Unit = {
         lists = null
         attempt++
@@ -187,13 +187,13 @@ internal fun WhisparrSettings(
     )
 }
 
-private suspend fun loadLists(account: WhisparrAccount): WhisparrLists = try {
-    val api = WhisparrClients.create(account)
-    WhisparrLists(api.rootFolders().filter { it.accessible }, api.qualityProfiles(), api.tags().sortedBy { it.label.lowercase() }, failed = false)
-} catch (e: CancellationException) {
-    throw e
-} catch (e: Exception) {
-    WhisparrLists(emptyList(), emptyList(), emptyList(), failed = true)
+private suspend fun loadLists(
+    account: WhisparrAccount,
+    settings: SettingsStore,
+): WhisparrLists {
+    val l = Downloaders.create(account, settings).lists()
+    val (roots, profiles, tags) = Triple(l.roots, l.profiles, l.tags)
+    return if (roots == null || profiles == null || tags == null) WhisparrLists(emptyList(), emptyList(), emptyList(), failed = true) else WhisparrLists(roots, profiles, tags, failed = false)
 }
 
 @Composable
@@ -392,7 +392,7 @@ private fun PresetEditPage(
             tagError = null
             scope.launch {
                 try {
-                    val t = WhisparrClients.create(acc).createTag(label)
+                    val t = Downloaders.create(acc, store).createTag(label)
                     created = created + t
                     draft = draft?.let { it.copy(whisparrTagIds = (it.whisparrTagIds + t.id).distinct()) }
                     newTag = ""

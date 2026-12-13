@@ -169,7 +169,7 @@ class SavedViewModel(private val c: AppContainer) : ViewModel() {
 
     /** Whisparr add with the preset the scene's tags resolve to (its "search on add" picks the mode); the outcome goes to the snackbar. */
     fun addToWhisparr(stashId: String) {
-        val repo = c.whisparr.value ?: return
+        val repo = c.downloader.value ?: return
         viewModelScope.launch {
             val tags =
                 try {
@@ -211,7 +211,7 @@ fun SavedScreen(
     val byTitle by vm.byTitle.collectAsState()
     val items by vm.items.collectAsState()
     val mode by rememberSceneListMode()
-    val whisparr by c.whisparr.collectAsState()
+    val whisparr by c.downloader.collectAsState()
     val performers by vm.performers.state.collectAsState()
     val studios by vm.studios.state.collectAsState()
     val remote = vm.remoteFor(kind)

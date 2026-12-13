@@ -13,7 +13,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import net.venipa.stashling.MainActivity
 import net.venipa.stashling.R
-import net.venipa.stashling.core.whisparr.HistoryItem
+import net.venipa.stashling.core.downloads.HistoryEvent
+import net.venipa.stashling.core.downloads.HistoryKind
 
 object DownloadNotifications {
     const val CHANNEL = "downloads"
@@ -27,34 +28,34 @@ object DownloadNotifications {
     /** Silently skipped without POST_NOTIFICATIONS; one notification per scene (a later event replaces the earlier one). */
     fun show(
         context: Context,
-        event: HistoryItem,
+        event: HistoryEvent,
     ) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val title =
-            when (event.eventType) {
-                "grabbed" -> R.string.downloads_notify_grabbed
-                "downloadFolderImported" -> R.string.downloads_notify_imported
-                else -> R.string.downloads_notify_failed
+            when (event.kind) {
+                HistoryKind.Grabbed -> R.string.downloads_notify_grabbed
+                HistoryKind.Imported -> R.string.downloads_notify_imported
+                HistoryKind.Failed -> R.string.downloads_notify_failed
             }
-        val stashId = event.movie?.let { it.stashId ?: it.foreignId }
+        val stashId = event.stashId
         val intent =
             Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 if (stashId != null) data = "stashling://scene/$stashId".toUri()
             }
-        val pending = PendingIntent.getActivity(context, event.movieId, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val pending = PendingIntent.getActivity(context, event.itemId, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         ensureChannel(context)
         val notification =
             NotificationCompat
                 .Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.downloads_ic_notification)
                 .setContentTitle(context.getString(title))
-                .setContentText(event.movie?.title ?: event.sourceTitle)
+                .setContentText(event.title)
                 .setContentIntent(pending)
                 .setAutoCancel(true)
-                .setWhen(event.date.toEpochMilliseconds())
+                .setWhen(event.at.toEpochMilliseconds())
                 .setShowWhen(true)
                 .build()
-        NotificationManagerCompat.from(context).notify(event.movieId, notification)
+        NotificationManagerCompat.from(context).notify(event.itemId, notification)
     }
 }
