@@ -27,9 +27,11 @@ interface BookmarkRepository {
 @Serializable
 data class StashAccount(val baseUrl: String, val apiKey: String)
 
-/** [baseUrl] includes urlBase; ip:port or domain; http allowed. */
+enum class Backend { WHISPARR, WHISP }
+
+/** [baseUrl] includes urlBase; ip:port or domain; http allowed. [kind] defaults to Whisparr so old secrets and backups decode. */
 @Serializable
-data class WhisparrAccount(val baseUrl: String, val apiKey: String, val ignoreCertErrors: Boolean = false)
+data class WhisparrAccount(val baseUrl: String, val apiKey: String, val ignoreCertErrors: Boolean = false, val kind: Backend = Backend.WHISPARR)
 
 /** Keystore AES-GCM over DataStore, excluded from backup; an unreadable blob = signed out. */
 interface SecretStore {
@@ -50,7 +52,7 @@ enum class PerformerGender { FEMALE, MALE, BOTH }
 
 /** The built-in "Default" preset (stored in the original keys, so existing values stay); [tagIds] = Whisparr tag ids. */
 @Serializable
-data class WhisparrDefaults(val rootFolder: String?, val qualityProfileId: Int?, val monitor: String = "movieOnly", val searchOnAdd: Boolean = true, val tagIds: List<Int> = emptyList())
+data class WhisparrDefaults(val rootFolder: String?, val qualityProfileId: Int?, val monitor: String = "movieOnly", val searchOnAdd: Boolean = true, val tagIds: List<Int> = emptyList(), val libraryId: Int? = null)
 
 /** A named set of add options. The Default one ([DEFAULT_PRESET_ID]) is [Settings.whisparr]; the others are [Settings.presets]. */
 @Serializable
@@ -62,6 +64,8 @@ data class WhisparrPreset(
     val monitor: String = "movieOnly",
     val searchOnAdd: Boolean = true,
     val whisparrTagIds: List<Int> = emptyList(),
+    /** Whisp's library for the add; Whisparr uses [rootFolder] and ignores this. */
+    val libraryId: Int? = null,
 )
 
 /** StashDB tag → preset. Rules are an ordered list: position = priority, the first one whose tag is on the scene wins. */
@@ -70,9 +74,9 @@ data class TagRule(val stashTagId: String, val stashTagName: String, val presetI
 
 const val DEFAULT_PRESET_ID = "default"
 
-fun WhisparrDefaults.asPreset(name: String = "Default") = WhisparrPreset(DEFAULT_PRESET_ID, name, rootFolder, qualityProfileId, monitor, searchOnAdd, tagIds)
+fun WhisparrDefaults.asPreset(name: String = "Default") = WhisparrPreset(DEFAULT_PRESET_ID, name, rootFolder, qualityProfileId, monitor, searchOnAdd, tagIds, libraryId)
 
-fun WhisparrPreset.asDefaults() = WhisparrDefaults(rootFolder, qualityProfileId, monitor, searchOnAdd, whisparrTagIds)
+fun WhisparrPreset.asDefaults() = WhisparrDefaults(rootFolder, qualityProfileId, monitor, searchOnAdd, whisparrTagIds, libraryId)
 
 @Serializable
 data class Settings(

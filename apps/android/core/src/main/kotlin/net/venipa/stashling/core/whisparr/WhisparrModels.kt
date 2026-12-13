@@ -100,6 +100,8 @@ data class RootFolder(
     val path: String,
     val accessible: Boolean,
     val freeSpace: Long? = null,
+    /** Whisp libraries have a name (Whisparr root folders do not). */
+    val name: String? = null,
 )
 
 @Serializable

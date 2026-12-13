@@ -2,10 +2,14 @@ package net.venipa.stashling.core.downloads
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import net.venipa.stashling.core.data.Backend
 import net.venipa.stashling.core.data.SettingsStore
 import net.venipa.stashling.core.data.TagRule
 import net.venipa.stashling.core.data.WhisparrAccount
 import net.venipa.stashling.core.data.WhisparrPreset
+import net.venipa.stashling.core.whisp.KtorWhispApi
+import net.venipa.stashling.core.whisp.WhispLive
+import net.venipa.stashling.core.whisp.WhispRepository
 import net.venipa.stashling.core.whisparr.AddMode
 import net.venipa.stashling.core.whisparr.LibraryBadge
 import net.venipa.stashling.core.whisparr.PanelState
@@ -92,7 +96,16 @@ object Downloaders {
     fun create(
         account: WhisparrAccount,
         settings: SettingsStore,
-    ): Downloader = WhisparrRepository(WhisparrClients.create(account), settings, signalr = WhisparrLive(account))
+    ): Downloader = when (account.kind) {
+        Backend.WHISPARR -> WhisparrRepository(WhisparrClients.create(account), settings, signalr = WhisparrLive(account))
+
+        Backend.WHISP ->
+            WhispRepository(
+                KtorWhispApi(WhisparrClients.httpClient(account.apiKey, WhisparrClients.engine(account.ignoreCertErrors)), account.baseUrl),
+                settings,
+                live = WhispLive(account),
+            )
+    }
 }
 
 enum class DownloadState { Queued, Downloading, Importing, Failed }

@@ -34,6 +34,18 @@ class BackupTest {
     }
 
     @Test
+    fun `an old backup without account kind or preset library still restores`() {
+        val old = BackupCodec.encode(backup).replace(Regex(""",\s*"kind":\s*"WHISPARR""""), "").replace(Regex(""",\s*"libraryId":\s*null"""), "")
+        assertEquals(false, "WHISPARR" in old || "libraryId" in old)
+        val restored = BackupCodec.decode(old)
+        assertEquals(Backend.WHISPARR, restored.accounts?.whisparr?.kind)
+        assertEquals(null, restored.settings.presets.first().libraryId)
+        assertEquals(backup, restored)
+        val whisp = backup.copy(accounts = BackupAccounts(whisparr = WhisparrAccount("http://w", "k", kind = Backend.WHISP)), settings = settings.copy(whisparr = settings.whisparr.copy(libraryId = 2)))
+        assertEquals(whisp, BackupCodec.decode(BackupCodec.encode(whisp)))
+    }
+
+    @Test
     fun `rejects garbage, wrong app, newer version and bad shapes`() {
         fun reason(text: String) = assertFailsWith<BackupException> { BackupCodec.decode(text) }.reason
         val good = BackupCodec.encode(backup)
