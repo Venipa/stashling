@@ -44,6 +44,7 @@ data class WhispSceneItem(
 @Serializable
 data class WhispSceneRow(
     val stashId: String? = null,
+    val title: String = "",
     val item: WhispSceneItem? = null,
 )
 

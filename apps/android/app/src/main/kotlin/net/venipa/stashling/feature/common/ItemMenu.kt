@@ -77,7 +77,7 @@ private fun sceneMenuItems(scene: SceneCard): List<ContextMenuItem> {
         // One stable first row: Add · preset (also while the state loads) → Search again, or Open in Whisparr when it's there.
         when {
             repo == null -> null
-            !add.enabled && slug != null && whisparrBase != null -> ContextMenuItem(stringResource(R.string.whisparr_open), StashlingIcons.OpenExternal) { openLink(context, "$whisparrBase/movie/$slug") }
+            !add.enabled && slug != null && whisparrBase != null -> ContextMenuItem(stringResource(R.string.whisparr_open, c.backend.label), StashlingIcons.OpenExternal) { openLink(context, "$whisparrBase/movie/$slug") }
             else -> ContextMenuItem(stringResource(add.res, add.arg), StashlingIcons.Download) { ctrl.add(scene.id, scene.tagIds) }
         },
         if (bookmarked) {

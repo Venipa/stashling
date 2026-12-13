@@ -380,12 +380,14 @@ fun SwipeableScene(
 /** The scene actions' snackbar (with Undo) and performer pick sheet, over every screen; [modifier] places the snackbar. */
 @Composable
 fun SceneActionsHost(modifier: Modifier) {
-    val ctrl = LocalAppContainer.current.sceneActions
+    val container = LocalAppContainer.current
+    val ctrl = container.sceneActions
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     LaunchedEffect(ctrl) {
         ctrl.messages.collect { m ->
-            val text = context.getString(m.res, m.arg)
+            // %1$s is the argument, %2$s the downloads server's name
+            val text = context.getString(m.res, m.arg, container.backend.label)
             // A new message replaces the shown one instead of queueing behind it.
             snackbar.currentSnackbarData?.dismiss()
             launch {

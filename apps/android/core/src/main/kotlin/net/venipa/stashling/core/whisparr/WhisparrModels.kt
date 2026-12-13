@@ -102,6 +102,8 @@ data class RootFolder(
     val freeSpace: Long? = null,
     /** Whisp libraries have a name (Whisparr root folders do not). */
     val name: String? = null,
+    /** Whisp library's own quality profile ("From library"). */
+    val qualityProfileId: Int? = null,
 )
 
 @Serializable
@@ -194,6 +196,13 @@ sealed class WhisparrError(
         val status: Int,
         message: String,
     ) : WhisparrError(message)
+
+    /** Whisp would not make a key for this sign-in; the app words each reason, all but the last point at the API key tab. */
+    class Refused(
+        val why: Why,
+    ) : WhisparrError(why.name) {
+        enum class Why { TwoFactor, MustSetup2fa, PinLocked, AdultConfirm, NotOwner }
+    }
 
     class Network(
         cause: Throwable,

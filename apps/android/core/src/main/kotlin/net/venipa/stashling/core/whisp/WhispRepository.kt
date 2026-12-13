@@ -7,9 +7,11 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.serialization.json.JsonObject
+import net.venipa.stashling.core.data.Backend
 import net.venipa.stashling.core.data.SettingsStore
 import net.venipa.stashling.core.data.TagRule
 import net.venipa.stashling.core.data.WhisparrPreset
+import net.venipa.stashling.core.data.usableOn
 import net.venipa.stashling.core.downloads.AddToken
 import net.venipa.stashling.core.downloads.DownloadRow
 import net.venipa.stashling.core.downloads.DownloadState
@@ -35,6 +37,7 @@ import net.venipa.stashling.core.whisparr.parseWhisparrInstant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /** Whisp: what an add needs from byRef; the library comes from the preset. */
@@ -55,11 +58,14 @@ class WhispRepository(
     // search(itemId) needs a scene for the Searching state; the panel has always read it just before.
     private val scenes = ConcurrentHashMap<Int, WhisparrScene>()
 
+    // Items the library index could not name, with when; asked again after a minute (the scene may have been added since).
+    private val unresolved = ConcurrentHashMap<Int, Instant>()
+
     override suspend fun status(): SystemStatus = api.status()
 
     // 7A: only western libraries are offered.
     override suspend fun lists(): DownloaderLists = DownloaderLists(
-        roots = list { api.libraries().filter { it.content == "western" }.map { RootFolder(it.id, it.path, accessible = true, name = it.name) } },
+        roots = list { api.libraries().filter { it.content == "western" }.map { RootFolder(it.id, it.path, accessible = true, name = it.name, qualityProfileId = it.qualityProfileId) } },
         profiles = list { api.profiles().map { QualityProfile(it.id, it.name) } },
         tags = list { api.userTags().map { WhisparrTag(it.id, it.name) }.sortedBy { it.label.lowercase() } },
     )
@@ -119,6 +125,7 @@ class WhispRepository(
                 val stashId = row.stashId ?: continue
                 val item = row.item ?: continue
                 stashByItem[item.id] = stashId
+                scenes.putIfAbsent(item.id, WhisparrScene(id = item.id, title = row.title.ifBlank { stashId }, foreignId = stashId, stashId = stashId, hasFile = item.hasFile))
                 index[stashId] = if (item.hasFile) LibraryBadge.DOWNLOADED else LibraryBadge.IN_LIBRARY
             }
             cursor = page.next
@@ -126,7 +133,7 @@ class WhispRepository(
         return index
     }
 
-    override suspend fun resolvePreset(sceneTagIds: Collection<String>): Pair<WhisparrPreset, TagRule?> = settings.settings.first().resolvePreset(sceneTagIds)
+    override suspend fun resolvePreset(sceneTagIds: Collection<String>): Pair<WhisparrPreset, TagRule?> = settings.settings.first().resolvePreset(sceneTagIds, HAS_LIBRARY)
 
     override suspend fun add(
         stashId: String,
@@ -135,8 +142,8 @@ class WhispRepository(
         presetOverride: String?,
     ): PanelState = guard {
         val s = settings.settings.first()
-        val preset = presetOverride?.let { id -> s.allPresets.firstOrNull { it.id == id } } ?: s.resolvePreset(sceneTagIds).first
-        val libraryId = preset.libraryId ?: return@guard PanelState.Error("Choose a library for preset \"${preset.name}\" in Settings → Whisp → Presets")
+        val preset = presetOverride?.let { id -> s.allPresets.firstOrNull { it.id == id } } ?: s.resolvePreset(sceneTagIds, HAS_LIBRARY).first
+        val libraryId = preset.libraryId ?: return@guard PanelState.Error("Pick a library for preset \"${preset.name}\" in Settings → Whisp → Presets")
         val byRef = api.byRef(stashId)
         if (byRef.item != null) return@guard panelState(stashId) // already added elsewhere
         val monitored = preset.monitor != "none"
@@ -160,7 +167,11 @@ class WhispRepository(
         if (mode == AddMode.QUEUE) searching(scene) else PanelState.Missing(scene)
     }
 
-    override suspend fun search(movieId: Int): PanelState = guard { searching(scenes[movieId] ?: WhisparrScene(id = movieId, title = "", foreignId = "")) }
+    override suspend fun search(movieId: Int): PanelState = guard {
+        // Cold cache (a search from the queue): one index pass fills the scene, so the title is never blank.
+        if (!scenes.containsKey(movieId)) indexQuietly()
+        searching(scenes[movieId] ?: WhisparrScene(id = movieId, title = "#$movieId", foreignId = ""))
+    }
 
     private suspend fun searching(scene: WhisparrScene): PanelState {
         val job = api.search(listOf(scene.id)).jobIds.firstOrNull() ?: return PanelState.Missing(scene) // nothing queued: nothing to follow
@@ -179,7 +190,27 @@ class WhispRepository(
         on: Boolean,
     ) = api.setMonitored(listOf(scene.id), on)
 
-    override suspend fun queue(): List<DownloadRow> = api.downloads().map { it.toRow(stashByItem) }
+    override suspend fun queue(): List<DownloadRow> {
+        val rows = api.downloads()
+        learn(rows.map { it.itemId })
+        return rows.map { it.toRow(stashByItem) }
+    }
+
+    // Queue and history rows carry no StashDB id, and scenes/list has no item filter: one index pass names every id the cache
+    // lacks, so the DOWNLOADING overlay and notification links work on a cold start.
+    private suspend fun learn(itemIds: Collection<Int?>) {
+        val missing = itemIds.filterNotNull().filter { !stashByItem.containsKey(it) && unresolved[it]?.let { at -> now() - at < 60.seconds } != true }
+        if (missing.isEmpty()) return
+        if (indexQuietly()) missing.filter { !stashByItem.containsKey(it) }.forEach { unresolved[it] = now() }
+    }
+
+    // The rows still show without it; only the deep link (or the title) waits for the next read.
+    private suspend fun indexQuietly(): Boolean = try {
+        libraryIndex()
+        true
+    } catch (e: WhisparrError) {
+        false
+    }
 
     override suspend fun removeFromQueue(
         id: Int,
@@ -200,7 +231,8 @@ class WhispRepository(
             }
             cursor = page.next.takeUnless { older }
         } while (cursor != null && ++pages < MAX_HISTORY_PAGES)
-        return events
+        learn(events.map { it.itemId })
+        return events.map { if (it.stashId == null) it.copy(stashId = stashByItem[it.itemId]) else it }
     }
 
     /** As Whisparr's: first run only sets the cursor to now (no backlog of old notifications). */
@@ -229,6 +261,8 @@ class WhispRepository(
 
     private companion object {
         const val MAX_HISTORY_PAGES = 50
+
+        val HAS_LIBRARY: (WhisparrPreset) -> Boolean = { it.usableOn(Backend.WHISP) }
     }
 }
 
@@ -254,8 +288,9 @@ internal fun WhispQueueRow.toRow(stashByItem: Map<Int, String>): DownloadRow = D
         else -> if (stage == "waiting") DownloadState.Queued else DownloadState.Downloading
     },
     warning = state == "import_blocked" || (state == "downloading" && stateMessage != null),
-    message = stateMessage,
-    stage = stage?.replaceFirstChar { it.uppercase() },
+    message = stateMessage?.let(::whispReason),
+    stage = null,
+    stageText = stage?.replaceFirstChar { it.uppercase() },
 )
 
 /** Only the events people are told about; Whisp's import_failed and download_failed are both failures. */
@@ -285,7 +320,7 @@ internal fun WhispRelease.toRelease(now: Instant): Release = Release(
     seeders = seeders,
     protocol = protocol,
     approved = approved,
-    rejections = rejections.map { it.reason },
+    rejections = rejections.map { whispReason(it.reason) },
     customFormatScore = score,
 )
 

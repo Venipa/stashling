@@ -94,6 +94,7 @@ import net.venipa.stashling.feature.common.PortraitAvatar
 import net.venipa.stashling.feature.common.PortraitTextInset
 import net.venipa.stashling.feature.common.StashImage
 import net.venipa.stashling.feature.common.apiValue
+import net.venipa.stashling.feature.common.backend
 import net.venipa.stashling.feature.common.containerTransform
 import net.venipa.stashling.feature.common.formatDuration
 import net.venipa.stashling.feature.common.loadOf
@@ -339,7 +340,7 @@ private fun SceneActionsSheet(
         scene.title,
         listOfNotNull(
             SheetAction(stringResource(R.string.library_open_stashdb), StashlingIcons.OpenExternal) { c.secrets.stash.value?.let { openLink(context, stashWebUrl(it.baseUrl, BookmarkKind.SCENE, id)) } },
-            if (whisparr != null && panelState is PanelState.NotInLibrary) SheetAction(stringResource(R.string.library_add_whisparr), StashlingIcons.Download) { panel.add(if (searchOnAdd) AddMode.QUEUE else AddMode.REQUEST) } else null,
+            if (whisparr != null && panelState is PanelState.NotInLibrary) SheetAction(stringResource(R.string.library_add_whisparr, c.backend.label), StashlingIcons.Download) { panel.add(if (searchOnAdd) AddMode.QUEUE else AddMode.REQUEST) } else null,
             // Hide from here too; the page stays, lists drop the scene (snackbar with Undo from SceneActionsHost).
             if (sceneHidden) {
                 SheetAction(stringResource(R.string.swipe_unhide_scene), StashlingIcons.Visibility) { acts.unhide(HiddenKind.SCENE, id) }

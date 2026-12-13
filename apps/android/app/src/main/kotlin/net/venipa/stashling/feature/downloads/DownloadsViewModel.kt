@@ -96,7 +96,7 @@ class DownloadsViewModel(
         }
     }
 
-    /** While the app is visible (one poller, started by the shell): the queue every pollMs (3 s while it has items, else 10 s); history every 6th tick. Live events wake it sooner. */
+    /** While the app is visible (one poller, started by the shell): the queue every pollMs of the server (Whisparr 3 s while it has items, else 10 s; Whisp 10 s / 60 s); history every 6th tick. Live events wake it sooner. */
     suspend fun poll() {
         var tick = 0
         var indexAt = 0L

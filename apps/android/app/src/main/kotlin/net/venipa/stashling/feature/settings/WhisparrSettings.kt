@@ -76,6 +76,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import net.venipa.stashling.LocalAppContainer
 import net.venipa.stashling.R
+import net.venipa.stashling.core.data.Backend
 import net.venipa.stashling.core.data.DEFAULT_PRESET_ID
 import net.venipa.stashling.core.data.Settings
 import net.venipa.stashling.core.data.SettingsStore
@@ -121,6 +122,7 @@ import net.venipa.stashling.ds.sharedAxisXEnter
 import net.venipa.stashling.ds.sharedAxisXExit
 import net.venipa.stashling.ds.sheetTitle
 import net.venipa.stashling.ds.stableFieldHeight
+import net.venipa.stashling.feature.common.activeBackend
 import java.util.UUID
 
 // Sub-pages of Settings → Whisparr. A nested back stack: SettingsSection lives in nav/, and
@@ -206,7 +208,7 @@ private fun MenuPage(
     onBack: () -> Unit,
     onRerun: (Int) -> Unit,
     push: (NavKey) -> Unit,
-) = SettingsPage(stringResource(R.string.settings_whisparr), onBack) {
+) = SettingsPage(account?.kind?.label ?: stringResource(R.string.downloads_title), onBack) {
     if (account == null) {
         EmptyState(
             StashlingIcons.Download,
@@ -262,7 +264,7 @@ internal fun WhisparrAccountGroup(onRerun: (Int) -> Unit) {
             GroupRow(stringResource(R.string.settings_reconnect), supporting = w.baseUrl, onClick = { onRerun(2) })
             GroupRow(
                 stringResource(R.string.onboarding_ignore_cert),
-                supporting = stringResource(R.string.settings_ignore_cert_body),
+                supporting = stringResource(R.string.settings_ignore_cert_body, w.kind.label),
                 trailing = { StashSwitch(w.ignoreCertErrors, { v -> scope.launch { container.secrets.setWhisparr(w.copy(ignoreCertErrors = v)) } }) },
                 onClick = { scope.launch { container.secrets.setWhisparr(w.copy(ignoreCertErrors = !w.ignoreCertErrors)) } },
             )
@@ -271,8 +273,8 @@ internal fun WhisparrAccountGroup(onRerun: (Int) -> Unit) {
     }
     if (confirm) {
         ConfirmSheet(
-            stringResource(R.string.settings_disconnect_whisparr_title),
-            stringResource(R.string.settings_disconnect_whisparr_confirm),
+            stringResource(R.string.settings_disconnect_whisparr_title, whisparr?.kind?.label.orEmpty()),
+            stringResource(R.string.settings_disconnect_whisparr_confirm, whisparr?.kind?.label.orEmpty()),
             stringResource(R.string.settings_disconnect),
             onConfirm = {
                 confirm = false
@@ -290,11 +292,12 @@ private fun PresetsPage(
     onBack: () -> Unit,
     push: (NavKey) -> Unit,
 ) = SettingsPage(stringResource(R.string.settings_whisparr_presets), onBack) {
-    val unset = stringResource(R.string.settings_not_set)
+    val kind = activeBackend()
+    val fromLibrary = stringResource(R.string.settings_quality_from_library)
     TonalGroup(Gutter) {
         settings.allPresets.forEach { p ->
-            val profile = lists?.profiles?.firstOrNull { it.id == p.qualityProfileId }?.name
-            GroupRow(presetName(p), supporting = listOfNotNull(p.rootFolder ?: unset, profile).joinToString(" · "), onClick = { push(WPresetEdit(p.id)) })
+            val profile = lists?.profiles?.firstOrNull { it.id == p.qualityProfileId }?.name ?: if (kind == Backend.WHISP) fromLibrary else null
+            GroupRow(presetName(p), supporting = listOfNotNull(presetPlace(p, kind, lists?.roots), profile).joinToString(" · "), onClick = { push(WPresetEdit(p.id)) })
         }
     }
     if (settings.presets.isEmpty()) {
@@ -354,7 +357,7 @@ private fun PresetEditPage(
             return@SettingsPage
         }
         if (lists.failed) {
-            Text(stringResource(R.string.settings_whisparr_unreachable), Gutter, color = MaterialTheme.colorScheme.error)
+            Text(stringResource(R.string.settings_whisparr_unreachable, activeBackend().label), Gutter, color = MaterialTheme.colorScheme.error)
             ActionButton(stringResource(R.string.settings_retry), retry, Gutter, tonal = true)
         }
         if (isDefault) {
@@ -371,8 +374,8 @@ private fun PresetEditPage(
             )
         }
         Box(Gutter) {
-            WhisparrDefaultsEditor(lists.roots, lists.profiles, d.asDefaults()) { v ->
-                draft = d.copy(rootFolder = v.rootFolder, qualityProfileId = v.qualityProfileId, monitor = v.monitor, searchOnAdd = v.searchOnAdd)
+            WhisparrDefaultsEditor(lists.roots, lists.profiles, d.asDefaults(), activeBackend()) { v ->
+                draft = d.copy(rootFolder = v.rootFolder, libraryId = v.libraryId, qualityProfileId = v.qualityProfileId, monitor = v.monitor, searchOnAdd = v.searchOnAdd)
             }
         }
         val tags = (lists.tags + created).distinctBy { it.id }
@@ -404,9 +407,9 @@ private fun PresetEditPage(
             }
         }
         Column(Gutter, verticalArrangement = Arrangement.spacedBy(Space.S)) {
-            SectionHeader(stringResource(R.string.settings_preset_tags))
+            SectionHeader(stringResource(R.string.settings_preset_tags, activeBackend().label))
             if (tags.isEmpty()) {
-                Text(stringResource(R.string.settings_preset_tags_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.settings_preset_tags_empty, activeBackend().label), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.S)) {
                     tags.forEach { t ->
@@ -428,7 +431,7 @@ private fun PresetEditPage(
                         tagError = null
                     },
                     Modifier.fillMaxWidth().stableFieldHeight(),
-                    label = { Text(stringResource(R.string.settings_preset_tag_new)) },
+                    label = { Text(stringResource(R.string.settings_preset_tag_new, activeBackend().label)) },
                     trailingIcon = {
                         if (creating) {
                             LoadingIndicator(Modifier.size(24.dp))
@@ -484,7 +487,7 @@ private fun PresetEditPage(
     }
 }
 
-private fun WhisparrDefaults.asPresetDraft() = WhisparrPreset(UUID.randomUUID().toString(), "", rootFolder, qualityProfileId)
+private fun WhisparrDefaults.asPresetDraft() = WhisparrPreset(UUID.randomUUID().toString(), "", rootFolder, qualityProfileId, libraryId = libraryId)
 
 /** 3A: ordered rules with priority numbers; long-press the handle and drag to reorder (or Move up/down in the row menu). */
 @Composable
@@ -801,7 +804,7 @@ private fun PresetPickerSheet(
                 ListItem(
                     { Text(presetName(p)) },
                     Modifier.clip(groupItemShape(i, presets.size, outer = concentric(SheetRadius, Space.L))).clickable { onPick(p.id) },
-                    supportingContent = { Text(p.rootFolder ?: stringResource(R.string.settings_not_set), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { presetPlace(p, activeBackend())?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                     trailingContent = if (p.id == selected) ({ Icon(StashlingIcons.Check, null, tint = MaterialTheme.colorScheme.primary) }) else null,
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 )

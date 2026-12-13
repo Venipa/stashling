@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonObject
 import net.venipa.stashling.core.data.DEFAULT_PRESET_ID
 import net.venipa.stashling.core.data.Settings
 import net.venipa.stashling.core.data.SettingsStore
+import net.venipa.stashling.core.data.TagRule
 import net.venipa.stashling.core.data.WhisparrDefaults
 import net.venipa.stashling.core.data.WhisparrPreset
 import net.venipa.stashling.core.downloads.DownloadState
@@ -28,6 +29,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 // Error bodies and empty lists are as recorded from whisp-server 0.1.0 (2026-12-13); the rest is built from whisp-contract.
@@ -58,6 +60,7 @@ class WhispRepositoryTest {
         settings: Settings = Settings(),
         calls: MutableList<Call> = mutableListOf(),
         status: Map<String, HttpStatusCode> = emptyMap(),
+        clock: () -> Instant = { now },
     ): WhispRepository {
         val seen = HashMap<String, Int>()
         val engine =
@@ -68,7 +71,7 @@ class WhispRepositoryTest {
                 val body = if (r is List<*>) r[minOf(seen.merge(path, 1, Int::plus)!! - 1, r.size - 1)] as String else r as String
                 respond(body, status[path] ?: HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
-        return WhispRepository(KtorWhispApi(WhisparrClients.httpClient("wsp_key", engine), "http://whisp.lan/whisp"), FakeSettings(settings), { now })
+        return WhispRepository(KtorWhispApi(WhisparrClients.httpClient("wsp_key", engine), "http://whisp.lan/whisp"), FakeSettings(settings), clock)
     }
 
     private fun failing(path: String, code: HttpStatusCode, body: String) = repo(mapOf(path to body), status = mapOf(path to code))
@@ -142,9 +145,11 @@ class WhispRepositoryTest {
         assertEquals(750.0, q[0].left)
         assertEquals(0.25, q[0].progress)
         assertEquals(90L, q[0].etaS)
-        assertEquals("Unpacking", q[2].stage)
+        // Whisp's stage is its own primary line; the pill field stays Whisparr's
+        assertEquals("Unpacking", q[2].stageText)
         assertEquals("par2 failed", q[7].message)
-        assertNull(q[0].stage)
+        assertNull(q[0].stageText)
+        assertEquals(setOf<String?>(null), q.map { it.stage }.toSet())
     }
 
     @Test
@@ -158,6 +163,7 @@ class WhispRepositoryTest {
                     """{"rows":[${h(6, "download_failed", "2026-12-13T11:20:00Z")},${h(5, "grabbed", "2026-12-13T10:00:00Z")},${h(4, "grabbed", "2026-12-13T11:10:00Z", item = null)}],"next":{"v":4,"id":4}}""",
                     """{"rows":[],"next":null}""",
                 ),
+                "scenes/list" to """{"rows":[],"next":null}""", // the cold cache asks the library for the StashDB ids
             ),
             calls = calls,
         )
@@ -165,9 +171,10 @@ class WhispRepositoryTest {
         assertEquals(listOf(HistoryKind.Grabbed, HistoryKind.Imported, HistoryKind.Failed, HistoryKind.Failed), events.map { it.kind })
         assertEquals(12, events[0].itemId)
         assertEquals("Scene A", events[0].title)
-        assertEquals(2, calls.size) // page 2 reached back past since: no third request
-        assertEquals("""{"v":7,"id":7}""", calls[1].body["cursor"].toString())
-        assertEquals("""["grabbed","imported","import_failed","download_failed"]""", calls[0].body["events"].toString())
+        val pages = calls.filter { it.path == "history/list" }
+        assertEquals(2, pages.size) // page 2 reached back past since: no third request
+        assertEquals("""{"v":7,"id":7}""", pages[1].body["cursor"].toString())
+        assertEquals("""["grabbed","imported","import_failed","download_failed"]""", pages[0].body["events"].toString())
     }
 
     @Test
@@ -324,7 +331,69 @@ class WhispRepositoryTest {
         assertEquals("Scene A", s.scene.title)
         assertEquals(77, s.commandId)
         // nothing queued: no job to follow
-        assertIs<PanelState.Missing>(repo(mapOf("items/search" to """{"queued":0,"jobIds":[]}""")).search(12))
+        assertIs<PanelState.Missing>(repo(mapOf("scenes/list" to """{"rows":[],"next":null}""", "items/search" to """{"queued":0,"jobIds":[]}""")).search(12))
+    }
+
+    private val libraryRows = """{"rows":[{"id":4,"stashId":"s1","title":"Scene A","item":{"id":12,"hasFile":false}},{"id":5,"stashId":"s2","title":"","item":{"id":13,"hasFile":true}}],"next":null}"""
+
+    @Test
+    fun coldQueueAndHistoryLearnStashIdsInOnePass() = runTest {
+        val calls = mutableListOf<Call>()
+        val h = """{"rows":[{"id":9,"event":"grabbed","at":"2026-12-13T11:50:00Z","itemId":13,"sceneTitle":"B"}],"next":null}"""
+        val r = repo(mapOf("downloads/list" to downloads(row("downloading", item = 12), row("downloading", item = 14)), "scenes/list" to libraryRows, "history/list" to h), calls = calls)
+        val q = r.queue()
+        assertEquals(listOf("s1", null), q.map { it.stashId }) // 14 is not in the library
+        assertEquals(1, calls.count { it.path == "scenes/list" })
+        // item 14 is not asked for again; item 13 was learned by the same pass
+        r.queue()
+        assertEquals("s2", r.history(Instant.parse("2026-12-13T11:00:00Z")).single().stashId)
+        assertEquals(1, calls.count { it.path == "scenes/list" })
+    }
+
+    @Test
+    fun anUnresolvedItemIsAskedAgainAfterAMinute() = runTest {
+        var at = now
+        val calls = mutableListOf<Call>()
+        val later = libraryRows.replace("]", """,{"id":6,"stashId":"s14","title":"N","item":{"id":14,"hasFile":false}}]""")
+        val r = repo(mapOf("downloads/list" to downloads(row("downloading", item = 14)), "scenes/list" to listOf(libraryRows, later)), calls = calls, clock = { at })
+        assertEquals(listOf(null), r.queue().map { it.stashId })
+        r.queue()
+        assertEquals(1, calls.count { it.path == "scenes/list" })
+        at = now + 61.seconds
+        assertEquals(listOf("s14"), r.queue().map { it.stashId })
+    }
+
+    @Test
+    fun searchOnAColdCacheNeverHasABlankTitle() = runTest {
+        val search = """{"queued":1,"jobIds":[77]}"""
+        val r = repo(mapOf("scenes/list" to libraryRows, "items/search" to search))
+        assertEquals("Scene A", assertIs<PanelState.Searching>(r.search(12)).scene.title)
+        assertEquals("s2", assertIs<PanelState.Searching>(r.search(13)).scene.title) // an empty title falls back to the StashDB id
+        assertEquals("#99", assertIs<PanelState.Searching>(r.search(99)).scene.title)
+        // the index failing does not stop the search
+        val down = repo(mapOf("scenes/list" to "{}", "items/search" to search), status = mapOf("scenes/list" to HttpStatusCode.BadGateway))
+        assertEquals("#12", assertIs<PanelState.Searching>(down.search(12)).scene.title)
+    }
+
+    @Test
+    fun msgJsonReadsAsTextNeverRawJson() = runTest {
+        val msg = """{\"key\":\"whisp_server_downloadKept\",\"params\":{\"count\":2}}"""
+        val q = repo(mapOf("downloads/list" to downloads(row("imported", message = msg), row("failed", message = "plain text")), "scenes/list" to libraryRows)).queue()
+        assertEquals("whisp_server_downloadKept (2)", q[0].message)
+        assertEquals("plain text", q[1].message)
+    }
+
+    @Test
+    fun aPresetWithoutALibraryIsSkippedThenDefaultThenBlocked() = runTest {
+        val rule = TagRule("t1", "Tag", "p")
+        val bare = preset.copy(libraryId = null)
+        val withDefault = Settings(whisparr = WhisparrDefaults(null, null, libraryId = 2), presets = listOf(bare), tagRules = listOf(rule))
+        assertEquals(DEFAULT_PRESET_ID, repo(emptyMap(), withDefault).resolvePreset(listOf("t1")).first.id)
+        val ok = Settings(whisparr = WhisparrDefaults(null, null), presets = listOf(preset), tagRules = listOf(rule))
+        assertEquals("p", repo(emptyMap(), ok).resolvePreset(listOf("t1")).first.id)
+        // Default misses too: the add is blocked with a message that names the preset
+        val blocked = repo(addRoutes(), withDefault.copy(whisparr = WhisparrDefaults(null, null))).add("uuid-1", AddMode.REQUEST, listOf("t1"))
+        assertEquals("Pick a library for preset \"Default\" in Settings → Whisp → Presets", assertIs<PanelState.Error>(blocked).message)
     }
 
     @Test

@@ -27,7 +27,7 @@ interface BookmarkRepository {
 @Serializable
 data class StashAccount(val baseUrl: String, val apiKey: String)
 
-enum class Backend { WHISPARR, WHISP }
+enum class Backend(val label: String) { WHISPARR("Whisparr"), WHISP("Whisp") } // brand names, not translated
 
 /** [baseUrl] includes urlBase; ip:port or domain; http allowed. [kind] defaults to Whisparr so old secrets and backups decode. */
 @Serializable
@@ -76,6 +76,9 @@ const val DEFAULT_PRESET_ID = "default"
 
 fun WhisparrDefaults.asPreset(name: String = "Default") = WhisparrPreset(DEFAULT_PRESET_ID, name, rootFolder, qualityProfileId, monitor, searchOnAdd, tagIds, libraryId)
 
+/** 6C: a Whisp preset without a library (a switch found none) is skipped until one is picked. */
+fun WhisparrPreset.usableOn(kind: Backend) = kind != Backend.WHISP || libraryId != null
+
 fun WhisparrPreset.asDefaults() = WhisparrDefaults(rootFolder, qualityProfileId, monitor, searchOnAdd, whisparrTagIds, libraryId)
 
 @Serializable
@@ -111,11 +114,14 @@ data class Settings(
     /** Default first, then the custom ones. */
     val allPresets: List<WhisparrPreset> get() = listOf(whisparr.asPreset()) + presets
 
-    /** 4A: the first rule (list order) whose tag is on the scene and whose preset still exists; else Default with no rule. */
-    fun resolvePreset(sceneTagIds: Collection<String>): Pair<WhisparrPreset, TagRule?> {
+    /** 4A: the first rule (list order) whose tag is on the scene and whose preset still exists and is [usable] (6C: a Whisp preset without a library is skipped); else Default with no rule. */
+    fun resolvePreset(
+        sceneTagIds: Collection<String>,
+        usable: (WhisparrPreset) -> Boolean = { true },
+    ): Pair<WhisparrPreset, TagRule?> {
         for (rule in tagRules) {
             if (rule.stashTagId !in sceneTagIds) continue
-            val preset = allPresets.firstOrNull { it.id == rule.presetId } ?: continue
+            val preset = allPresets.firstOrNull { it.id == rule.presetId }?.takeIf(usable) ?: continue
             return preset to rule
         }
         return whisparr.asPreset() to null

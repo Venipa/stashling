@@ -24,6 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import net.venipa.stashling.AppContainer
 import net.venipa.stashling.core.data.TagRule
 import net.venipa.stashling.core.data.WhisparrPreset
+import net.venipa.stashling.core.data.usableOn
 import net.venipa.stashling.core.downloads.Downloader
 import net.venipa.stashling.core.downloads.LiveEvent
 import net.venipa.stashling.core.stash.StashError
@@ -32,6 +33,7 @@ import net.venipa.stashling.core.whisparr.PanelState
 import net.venipa.stashling.core.whisparr.Release
 import net.venipa.stashling.core.whisparr.WhisparrError
 import net.venipa.stashling.core.whisparr.WhisparrScene
+import net.venipa.stashling.feature.common.backend
 import java.io.IOException
 
 /** Interactive search sheet; null in the ViewModel = closed. */
@@ -71,7 +73,7 @@ class WhisparrPanelViewModel(
     val preset: StateFlow<PresetChoice?> =
         combine(container.settings.settings, sceneTags, override) { s, tags, o ->
             if (tags == null) return@combine null
-            val (resolved, rule) = s.resolvePreset(tags)
+            val (resolved, rule) = s.resolvePreset(tags) { it.usableOn(container.backend) }
             // Picking the resolved preset again is the same as no override.
             val picked = o?.takeIf { it != resolved.id }?.let { id -> s.allPresets.firstOrNull { it.id == id } }
             PresetChoice(picked ?: resolved, if (picked == null) rule else null, picked != null, s.allPresets)

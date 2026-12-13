@@ -91,8 +91,10 @@ import net.venipa.stashling.ds.glass
 import net.venipa.stashling.ds.groupItemShape
 import net.venipa.stashling.ds.sheetTitle
 import net.venipa.stashling.feature.common.LocalNetworkNotice
+import net.venipa.stashling.feature.common.activeBackend
 import net.venipa.stashling.feature.common.localNetworkMissing
 import net.venipa.stashling.feature.common.openLink
+import net.venipa.stashling.feature.settings.presetPlace
 
 /**
  * Whisparr as a floating bar in the dock's slot of the scene page. Status (and the preset chip) on the start, the
@@ -129,8 +131,9 @@ fun WhisparrBar(
     }
     val context = LocalContext.current
     val base = container.secrets.whisparr.collectAsStateWithLifecycle().value?.baseUrl
+    val name = activeBackend().label
     val slug = s.sceneOrNull()?.titleSlug
-    val open = if (slug != null && base != null) SheetAction(stringResource(R.string.whisparr_open), StashlingIcons.OpenExternal) { openLink(context, "$base/movie/$slug") } else null
+    val open = if (slug != null && base != null) SheetAction(stringResource(R.string.whisparr_open, name), StashlingIcons.OpenExternal) { openLink(context, "$base/movie/$slug") } else null
     val add = SheetAction(stringResource(R.string.whisparr_add), StashlingIcons.Add) { vm.add(AddMode.REQUEST) }
     val addSearch = SheetAction(stringResource(R.string.whisparr_add_and_search), StashlingIcons.Search) { vm.add(AddMode.QUEUE) }
     val interactive = stringResource(R.string.whisparr_interactive_search)
@@ -192,11 +195,11 @@ fun WhisparrBar(
                 }
             }
             if (overflow.isNotEmpty()) {
-                IconButton({ more = true }, Modifier.size(48.dp)) { Icon(StashlingIcons.More, stringResource(R.string.whisparr_more)) }
+                IconButton({ more = true }, Modifier.size(48.dp)) { Icon(StashlingIcons.More, stringResource(R.string.whisparr_more, name)) }
             }
         }
     }
-    if (more) ActionSheet(stringResource(R.string.whisparr_title), overflow) { more = false }
+    if (more) ActionSheet(name, overflow) { more = false }
     releases?.let { ReleaseSheet(it, onGrab = vm::grab, onDismiss = vm::closeReleases) }
     preset?.takeIf { presetSheet }?.let { choice ->
         PresetSheet(choice, onPick = {
@@ -308,7 +311,7 @@ private fun PresetSheet(
                 ListItem(
                     { Text(p.name) },
                     Modifier.clip(groupItemShape(i, choice.all.size, outer = concentric(SheetRadius, Space.L))).clickable { onPick(p.id) },
-                    supportingContent = { Text(p.rootFolder ?: stringResource(R.string.settings_not_set), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { presetPlace(p, activeBackend())?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                     trailingContent = if (selected) ({ Icon(StashlingIcons.Check, null, tint = MaterialTheme.colorScheme.primary) }) else null,
                     colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 )
@@ -321,13 +324,13 @@ private fun PresetSheet(
 private fun Pill(s: PanelState) {
     val (text, tone) =
         when (s) {
-            is PanelState.NotInLibrary -> stringResource(R.string.whisparr_not_in_library) to PillTone.Neutral
+            is PanelState.NotInLibrary -> stringResource(R.string.whisparr_not_in_library, activeBackend().label) to PillTone.Neutral
             is PanelState.Missing -> stringResource(if (s.scene.monitored) R.string.whisparr_missing else R.string.whisparr_unmonitored) to PillTone.Warn
             is PanelState.Searching -> stringResource(R.string.whisparr_searching) to PillTone.Neutral
             is PanelState.InQueue -> queueLabel(s.item) to if (s.item.warning) PillTone.Warn else PillTone.Ok
             is PanelState.Failed -> stringResource(R.string.whisparr_failed) to PillTone.Error
             is PanelState.Downloaded -> stringResource(R.string.whisparr_downloaded) to PillTone.Ok
-            is PanelState.Error -> stringResource(R.string.whisparr_error) to PillTone.Error
+            is PanelState.Error -> stringResource(R.string.whisparr_error, activeBackend().label) to PillTone.Error
             else -> return
         }
     StatusPill(text, tone)

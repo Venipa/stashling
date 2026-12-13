@@ -357,7 +357,7 @@ private fun BadgeIcon(
         LibraryBadge.DOWNLOADING -> cs.onSurface
         LibraryBadge.IN_LIBRARY -> cs.onSurfaceVariant
     }
-    Icon(badge.icon(), stringResource(badge.label()), modifier, tint = tint)
+    Icon(badge.icon(), stringResource(badge.label(), activeBackend().label), modifier, tint = tint)
 }
 
 // The badge's top-end corner is concentric to the card image's corner (8dp) at the 6dp inset; the other corners are round.

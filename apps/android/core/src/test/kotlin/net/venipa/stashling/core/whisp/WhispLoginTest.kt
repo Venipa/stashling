@@ -62,8 +62,7 @@ class WhispLoginTest {
         assertIs<WhisparrError.BadLogin>(assertFailsWith<WhisparrError> { WhispLogin.createKey("http://w", "o", "x", "d", engine = bad) })
         // better-auth's twoFactor plugin answers 200 without a session
         val twoFa = MockEngine { respond("""{"twoFactorRedirect":true}""", HttpStatusCode.OK, headersOf(json)) }
-        val e = assertFailsWith<WhisparrError.Http> { WhispLogin.createKey("http://w", "o", "x", "d", engine = twoFa) }
-        assertEquals("This account uses two-factor sign-in. Paste an API key instead.", e.message)
+        assertEquals(WhisparrError.Refused.Why.TwoFactor, assertFailsWith<WhisparrError.Refused> { WhispLogin.createKey("http://w", "o", "x", "d", engine = twoFa) }.why)
     }
 
     @Test
@@ -72,11 +71,11 @@ class WhispLoginTest {
             if (req.url.encodedPath.endsWith("sign-in/username")) respond(signedIn, HttpStatusCode.OK, headersOf(json, cookies)) else respond(create, status, headersOf(json))
         }
         val notOwner = failing(HttpStatusCode.Forbidden, """{"defined":true,"code":"FORBIDDEN","status":403,"message":"Not allowed"}""")
-        assertEquals("Only the Whisp owner can make an API key. Sign in as the owner, or paste a key.", assertFailsWith<WhisparrError.Http> { WhispLogin.createKey("http://w", "o", "x", "d", engine = notOwner) }.message)
+        assertEquals(WhisparrError.Refused.Why.NotOwner, assertFailsWith<WhisparrError.Refused> { WhispLogin.createKey("http://w", "o", "x", "d", engine = notOwner) }.why)
         val locked = failing(HttpStatusCode.Forbidden, """{"defined":true,"code":"FORBIDDEN","status":403,"message":"PIN","data":{"code":"PIN_LOCKED"}}""")
-        assertEquals("Whisp is PIN-locked. Unlock it in the Whisp web app, or paste an API key.", assertFailsWith<WhisparrError.Http> { WhispLogin.createKey("http://w", "o", "x", "d", engine = locked) }.message)
+        assertEquals(WhisparrError.Refused.Why.PinLocked, assertFailsWith<WhisparrError.Refused> { WhispLogin.createKey("http://w", "o", "x", "d", engine = locked) }.why)
         val setup2fa = failing(HttpStatusCode.Forbidden, """{"code":"FORBIDDEN","status":403,"message":"2FA","data":{"code":"MUST_SETUP_2FA"}}""")
-        assertEquals("Turn on two-factor sign-in in Whisp first, or paste an API key.", assertFailsWith<WhisparrError.Http> { WhispLogin.createKey("http://w", "o", "x", "d", engine = setup2fa) }.message)
+        assertEquals(WhisparrError.Refused.Why.MustSetup2fa, assertFailsWith<WhisparrError.Refused> { WhispLogin.createKey("http://w", "o", "x", "d", engine = setup2fa) }.why)
         // a proxy's HTML page on 200
         val html = MockEngine { respond("<html>login</html>", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/html")) }
         assertEquals(200, assertFailsWith<WhisparrError.Http> { WhispLogin.createKey("http://w", "o", "x", "d", engine = html) }.status)

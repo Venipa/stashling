@@ -152,7 +152,7 @@ internal fun AboutPage(onBack: () -> Unit) {
             GroupRow(stringResource(R.string.onboarding_stashdb), supporting = stash?.baseUrl?.host() ?: notConnected, icon = StashlingIcons.Search)
             val host = whisparrAccount?.baseUrl?.host()
             GroupRow(
-                stringResource(R.string.onboarding_whisparr),
+                whisparrAccount?.kind?.label ?: stringResource(R.string.downloads_title),
                 supporting = when {
                     host == null -> notConnected
                     whisparrVersion == null -> stringResource(R.string.about_checking, host)

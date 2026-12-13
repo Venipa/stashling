@@ -66,7 +66,7 @@ object WhispLogin {
                 if (!signIn.status.isSuccess()) throw loginError(signIn.status.value, signInBody)
                 val json = runCatching { whispJson.parseToJsonElement(signInBody).jsonObject }.getOrNull() ?: throw WhisparrError.Http(200, NOT_WHISP)
                 if (json["twoFactorRedirect"]?.jsonPrimitive?.booleanOrNull == true) {
-                    throw WhisparrError.Http(401, "This account uses two-factor sign-in. Paste an API key instead.")
+                    throw WhisparrError.Refused(WhisparrError.Refused.Why.TwoFactor)
                 }
                 val csrf =
                     http.cookies(base).firstOrNull { it.name == CSRF_COOKIE }?.value?.let { URLDecoder.decode(it, "UTF-8") }
@@ -102,10 +102,10 @@ object WhispLogin {
         status: Int,
         body: String,
     ): WhisparrError = when {
-        errorCode(body) == "PIN_LOCKED" -> WhisparrError.Http(status, "Whisp is PIN-locked. Unlock it in the Whisp web app, or paste an API key.")
-        errorCode(body) == "MUST_SETUP_2FA" -> WhisparrError.Http(status, "Turn on two-factor sign-in in Whisp first, or paste an API key.")
-        errorCode(body) == "ADULT_CONFIRM_REQUIRED" -> WhisparrError.Http(status, "Confirm 18+ in the Whisp web app first.")
-        status == 401 || status == 403 -> WhisparrError.Http(status, "Only the Whisp owner can make an API key. Sign in as the owner, or paste a key.")
+        errorCode(body) == "PIN_LOCKED" -> WhisparrError.Refused(WhisparrError.Refused.Why.PinLocked)
+        errorCode(body) == "MUST_SETUP_2FA" -> WhisparrError.Refused(WhisparrError.Refused.Why.MustSetup2fa)
+        errorCode(body) == "ADULT_CONFIRM_REQUIRED" -> WhisparrError.Refused(WhisparrError.Refused.Why.AdultConfirm)
+        status == 401 || status == 403 -> WhisparrError.Refused(WhisparrError.Refused.Why.NotOwner)
         else -> whispError(status, body)
     }
 }

@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import net.venipa.stashling.LocalAppContainer
 import net.venipa.stashling.R
+import net.venipa.stashling.core.data.Backend
+import net.venipa.stashling.core.data.Settings
 import net.venipa.stashling.core.data.StashAccount
 import net.venipa.stashling.core.data.WhisparrAccount
 import net.venipa.stashling.core.data.WhisparrDefaults
@@ -62,16 +64,22 @@ class OnboardingState {
     var roots by mutableStateOf<List<RootFolder>>(emptyList())
     var profiles by mutableStateOf<List<QualityProfile>>(emptyList())
     var defaults by mutableStateOf<WhisparrDefaults?>(null)
+    var kind by mutableStateOf<Backend?>(null)
+
+    /** Switching server: carries the presets over by name when saved (6C). */
+    var carry by mutableStateOf<((Settings) -> Settings)?>(null)
 }
 
 private const val WELCOME = 0
 private const val STASH = 1
-private const val WHISPARR = 2
-private const val DONE = 3
+private const val CHOICE = 2
+private const val WHISPARR = 3
+private const val DONE = 4
 
 /**
- * Steps: 0 welcome, 1 StashDB (required), 2 Whisparr (optional), 3 done. [only] = 1 or 2 re-runs that single step from
- * Settings and commits it on its own; [onFinished] is called after the accounts are stored.
+ * Steps: 0 welcome, 1 StashDB (required), 2 server choice (Whisparr / Whisp / skip), 3 its address and sign-in, 4 done.
+ * [only] = 1 re-runs StashDB, 2 the server choice and then its address (Settings → Reconnect); each commits on its own.
+ * [onFinished] is called after the accounts are stored.
  */
 @Composable
 fun OnboardingScreen(
@@ -91,7 +99,7 @@ fun OnboardingScreen(
         scope.launch {
             state.whisparr?.let { acc ->
                 container.secrets.setWhisparr(acc)
-                container.settings.update { s -> s.copy(whisparr = state.defaults ?: s.whisparr, historyCursor = System.currentTimeMillis()) }
+                container.settings.update { s -> (state.carry?.invoke(s) ?: s).let { it.copy(whisparr = state.defaults ?: it.whisparr, historyCursor = System.currentTimeMillis()) } }
             }
             state.stash?.let { container.secrets.setStash(it) }
             onFinished()
@@ -100,16 +108,15 @@ fun OnboardingScreen(
 
     // The last step of the flow commits; a re-run commits after its one step.
     fun next() {
-        if (only > 0) {
-            commit()
-        } else if (step == DONE) {
-            commit()
-        } else {
-            step++
+        when {
+            only > 0 && step == CHOICE -> step = WHISPARR
+            only > 0 || step == DONE -> commit()
+            else -> step++
         }
     }
-    val canStepBack = only < 0 && step > WELCOME
-    val progress = stepBackProgress(canStepBack) { step-- }
+    val canStepBack = (only < 0 && step > WELCOME) || (only > 0 && step == WHISPARR)
+    // A skipped server step has no kind: back from DONE goes to the choice, never to an empty address form.
+    val progress = stepBackProgress(canStepBack) { step = if (step == DONE && state.kind == null) CHOICE else step - 1 }
     BackHandler(enabled = !canStepBack) { onExit() }
 
     val reduce = LocalReduceMotion.current
@@ -133,13 +140,33 @@ fun OnboardingScreen(
 
                     STASH -> StashStep(state, finishLabel = if (only > 0) stringResource(R.string.onboarding_save) else null, onNext = ::next)
 
-                    WHISPARR ->
-                        WhisparrStep(
-                            state,
-                            finishLabel = if (only > 0) stringResource(R.string.onboarding_save) else null,
-                            onNext = ::next,
-                            onSkip = { if (only > 0) onExit() else step = DONE },
+                    CHOICE ->
+                        ChoiceStep(
+                            rerun = only > 0,
+                            onPick = { kind ->
+                                // Another server than the one connected so far starts the address step afresh.
+                                if (state.kind != kind) {
+                                    state.whisparr = null
+                                    state.defaults = null
+                                    state.carry = null
+                                }
+                                state.kind = kind
+                                next()
+                            },
+                            onSkip = {
+                                if (only > 0) {
+                                    onExit()
+                                } else {
+                                    state.whisparr = null
+                                    state.carry = null
+                                    state.defaults = null
+                                    state.kind = null
+                                    step = DONE
+                                }
+                            },
                         )
+
+                    WHISPARR -> WhisparrStep(state, finishLabel = if (only > 0) stringResource(R.string.onboarding_save) else null, onNext = ::next)
 
                     else -> DoneStep(state, onNext = ::next)
                 }
@@ -151,7 +178,7 @@ fun OnboardingScreen(
 @Composable
 private fun StepDots(step: Int) {
     Row(Modifier.fillMaxWidth().padding(top = Space.L), horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.CenterHorizontally)) {
-        repeat(4) {
+        repeat(5) {
             val on = it == step
             Row(Modifier.size(if (on) 24.dp else 8.dp, 8.dp).background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)) {}
         }
@@ -207,7 +234,7 @@ private fun DoneStep(
             supporting = state.stashName?.let { stringResource(R.string.onboarding_signed_in_as, it) } ?: stringResource(R.string.onboarding_connected),
         )
         GroupRow(
-            stringResource(R.string.onboarding_whisparr),
+            state.whisparr?.kind?.label ?: stringResource(R.string.downloads_title),
             supporting = state.whisparr?.baseUrl ?: stringResource(R.string.onboarding_not_connected),
         )
     }

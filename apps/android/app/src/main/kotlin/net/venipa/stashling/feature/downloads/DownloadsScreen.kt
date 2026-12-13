@@ -61,6 +61,7 @@ import net.venipa.stashling.ds.groupItemShape
 import net.venipa.stashling.ds.readableWidth
 import net.venipa.stashling.feature.common.LocalNetworkNotice
 import net.venipa.stashling.feature.common.SceneRowSkeleton
+import net.venipa.stashling.feature.common.activeBackend
 import net.venipa.stashling.feature.common.localNetworkMissing
 import net.venipa.stashling.feature.common.openLink
 import net.venipa.stashling.feature.common.tabViewModel
@@ -96,6 +97,7 @@ fun DownloadsScreen(
         }
     }
     val nav = LocalNavigator.current
+    val name = activeBackend().label
     val open: (String?) -> Unit = { stashId -> stashId?.let { nav.push(SceneDetailRoute(it)) } }
     var actionsFor by remember { mutableStateOf<DownloadRow?>(null) }
     var confirm by remember { mutableStateOf<Pair<DownloadRow, Boolean>?>(null) }
@@ -127,7 +129,7 @@ fun DownloadsScreen(
                     }
                     if (queue.items.isNullOrEmpty()) {
                         item(key = "empty") {
-                            EmptyState(StashlingIcons.Download, stringResource(R.string.library_queue_empty), body = stringResource(R.string.library_queue_empty_body)) {
+                            EmptyState(StashlingIcons.Download, stringResource(R.string.library_queue_empty), body = stringResource(R.string.library_queue_empty_body, name)) {
                                 ActionButton(stringResource(R.string.library_browse), { nav.tab(BrowseRoute) }, Modifier.padding(top = Space.S), tonal = true)
                             }
                         }
@@ -158,7 +160,7 @@ fun DownloadsScreen(
         ActionSheet(
             item.title,
             listOfNotNull(
-                if (path != null && whisparrBase != null) SheetAction(stringResource(R.string.whisparr_open), StashlingIcons.OpenExternal) { openLink(ctx, "$whisparrBase$path") } else null,
+                if (path != null && whisparrBase != null) SheetAction(stringResource(R.string.whisparr_open, name), StashlingIcons.OpenExternal) { openLink(ctx, "$whisparrBase$path") } else null,
                 SheetAction(stringResource(R.string.downloads_remove), StashlingIcons.Delete, destructive = true) { confirm = item to false },
                 SheetAction(stringResource(R.string.downloads_blocklist), StashlingIcons.Close, destructive = true) { confirm = item to true },
             ),
@@ -168,7 +170,7 @@ fun DownloadsScreen(
     confirm?.let { (item, blocklist) ->
         ConfirmSheet(
             title = stringResource(if (blocklist) R.string.downloads_blocklist_title else R.string.downloads_remove_title),
-            body = stringResource(if (blocklist) R.string.downloads_blocklist_body else R.string.downloads_remove_body),
+            body = stringResource(if (blocklist) R.string.downloads_blocklist_body else R.string.downloads_remove_body, name),
             confirmLabel = stringResource(if (blocklist) R.string.downloads_blocklist else R.string.downloads_remove),
             onConfirm = {
                 vm.remove(item, blocklist)
@@ -217,6 +219,8 @@ private fun QueueRow(
         StatusPill(queueLabel(item), tone)
     }
     if (progress) QueueProgress(item) else item.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    // 5B: Whisp's stage, one primary line (empty on Whisparr)
+    item.stageText?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
 }
 
 @Composable

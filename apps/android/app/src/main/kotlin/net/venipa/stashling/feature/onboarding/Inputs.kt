@@ -24,6 +24,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import kotlinx.coroutines.launch
 import net.venipa.stashling.R
+import net.venipa.stashling.core.data.Backend
 import net.venipa.stashling.core.stash.StashError
 import net.venipa.stashling.core.whisparr.WhisparrError
 import net.venipa.stashling.ds.StashlingIcons
@@ -52,14 +53,26 @@ internal fun stashErrorText(e: Throwable): Int = when (e) {
 }
 
 @StringRes
-internal fun whisparrErrorText(e: Throwable): Int = when (e) {
-    is WhisparrError.Unauthorized -> R.string.onboarding_err_whisparr_key
+internal fun whisparrErrorText(
+    e: Throwable,
+    kind: Backend = Backend.WHISPARR,
+): Int = when (e) {
+    is WhisparrError.Unauthorized -> if (kind == Backend.WHISP) R.string.onboarding_err_whisp_key else R.string.onboarding_err_whisparr_key
+
+    is WhisparrError.Refused ->
+        when (e.why) {
+            WhisparrError.Refused.Why.TwoFactor -> R.string.onboarding_err_whisp_2fa
+            WhisparrError.Refused.Why.MustSetup2fa -> R.string.onboarding_err_whisp_must_2fa
+            WhisparrError.Refused.Why.PinLocked -> R.string.onboarding_err_whisp_pin
+            WhisparrError.Refused.Why.AdultConfirm -> R.string.onboarding_err_whisp_adult
+            WhisparrError.Refused.Why.NotOwner -> R.string.onboarding_err_whisp_owner
+        }
 
     is WhisparrError.BadLogin -> R.string.onboarding_err_bad_login
 
     is WhisparrError.LoginRequired -> R.string.onboarding_err_whisparr_login_required
 
-    is WhisparrError.Http -> if (e.status == 404) R.string.onboarding_err_not_whisparr else R.string.onboarding_err_generic
+    is WhisparrError.Http -> if (e.status == 404) notServer(kind) else R.string.onboarding_err_generic
 
     is WhisparrError.Network ->
         when (e.cause) {
@@ -68,8 +81,11 @@ internal fun whisparrErrorText(e: Throwable): Int = when (e) {
             else -> R.string.onboarding_err_unreachable
         }
 
-    else -> R.string.onboarding_err_not_whisparr
+    else -> notServer(kind)
 }
+
+@StringRes
+private fun notServer(kind: Backend) = if (kind == Backend.WHISP) R.string.onboarding_err_not_whisp else R.string.onboarding_err_not_whisparr
 
 /** A text field; [secret] hides the value behind a show/hide toggle and keeps it out of autofill and suggestions. */
 @Composable

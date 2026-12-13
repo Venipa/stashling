@@ -95,6 +95,7 @@ import net.venipa.stashling.feature.common.LoadMoreEffect
 import net.venipa.stashling.feature.common.MediaRow
 import net.venipa.stashling.feature.common.PageLoader
 import net.venipa.stashling.feature.common.PosterTile
+import net.venipa.stashling.feature.common.backend
 import net.venipa.stashling.feature.common.dragSelect
 import net.venipa.stashling.feature.common.fullSpan
 import net.venipa.stashling.feature.common.groupShape
@@ -231,7 +232,7 @@ fun SavedScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var sheetFor by remember { mutableStateOf<Bookmark?>(null) }
-    LaunchedEffect(vm) { vm.messages.collect { snackbar.showSnackbar(context.getString(it.res, it.arg)) } }
+    LaunchedEffect(vm) { vm.messages.collect { snackbar.showSnackbar(context.getString(it.res, it.arg, c.backend.label)) } }
     BackHandler(selecting) { vm.selected = emptySet() }
 
     val open = { b: Bookmark ->
@@ -347,7 +348,7 @@ fun SavedScreen(
             b.title,
             listOfNotNull(
                 SheetAction(stringResource(R.string.library_open_stashdb), StashlingIcons.OpenExternal) { c.secrets.stash.value?.let { openLink(context, stashWebUrl(it.baseUrl, b.kind, b.stashId)) } },
-                if (b.kind == BookmarkKind.SCENE && whisparr != null) SheetAction(stringResource(R.string.library_add_whisparr), StashlingIcons.Download) { vm.addToWhisparr(b.stashId) } else null,
+                if (b.kind == BookmarkKind.SCENE && whisparr != null) SheetAction(stringResource(R.string.library_add_whisparr, c.backend.label), StashlingIcons.Download) { vm.addToWhisparr(b.stashId) } else null,
                 SheetAction(stringResource(R.string.library_remove), StashlingIcons.Delete, destructive = true) { remove(listOf(b)) },
             ),
             { sheetFor = null },

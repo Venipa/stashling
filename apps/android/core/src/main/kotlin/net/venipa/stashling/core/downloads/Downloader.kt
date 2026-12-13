@@ -122,9 +122,12 @@ data class DownloadRow(
     val state: DownloadState,
     val warning: Boolean,
     val message: String?,
+    /** The pill word: Whisparr's own queue words ("Import pending"); null on Whisp (the pill then reads the state). */
     val stage: String?,
     /** Server-relative page of the item for "open in …" (Whisparr: /movie/slug). */
     val webPath: String? = null,
+    /** Whisp's stage text ("Unpacking"), shown as its own primary line; Whisparr has none. */
+    val stageText: String? = null,
 ) {
     val progress: Double get() = if (size > 0) 1 - left / size else 0.0
 }
